@@ -1010,7 +1010,7 @@ class AetosoneRbacPanel extends HTMLElement {
         <li>AetosOne restarts once and keeps its address.</li>
       </ul>
       <div class="actions">
-        <ha-button id="switch-on" appearance="filled">Turn on roles</ha-button>
+        <ha-button id="switch-on">Turn on roles</ha-button>
       </div>
     </div></ha-card>`;
   }
@@ -2980,7 +2980,7 @@ class AetosoneRbacPanel extends HTMLElement {
           <h2 id="modal-title">${esc(title)}</h2>
           <p id="modal-text">${esc(text)}</p>
           <div class="modal-actions">
-            <ha-button id="modal-cancel">${esc(dismissText || "Cancel")}</ha-button>
+            <ha-button id="modal-cancel" appearance="plain">${esc(dismissText || "Cancel")}</ha-button>
             <ha-button id="modal-confirm" class="${destructive ? "destructive" : ""}"
               >${esc(confirmText || "Delete")}</ha-button>
           </div>

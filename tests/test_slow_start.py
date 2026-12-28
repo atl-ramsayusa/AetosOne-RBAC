@@ -102,7 +102,7 @@ async def test_the_move_is_confirmed_before_the_start_has_finished(
         patch(f"{MODULE}.http_config.async_promote", AsyncMock()) as promote,
         patch(f"{MODULE}.SERVING_POLL_SECONDS", 0.02),
     ):
-        assert await async_setup_entry(hass, entry)
+        await async_setup_entry(hass, entry)
         await asyncio.sleep(0.2)
         assert hass.data[DATA_RBAC].proxy is None, "nothing to forward to yet"
 
@@ -133,7 +133,7 @@ async def test_unloading_while_waiting_leaves_nothing_behind(
         patch(f"{MODULE}.http_config.is_aligned", return_value=True),
         patch(f"{MODULE}.SERVING_POLL_SECONDS", 0.02),
     ):
-        assert await async_setup_entry(hass, entry)
+        await async_setup_entry(hass, entry)
         await async_unload_entry(hass, entry)
         server = await _serve(upstream)
         await asyncio.sleep(0.3)
@@ -161,7 +161,7 @@ async def test_an_undone_move_is_not_repeated_on_the_next_start(
     hass.services.async_register("homeassistant", "restart", restarts.append)
     entry = _entry(hass, 8124)
 
-    assert await async_setup_entry(hass, entry)
+    await async_setup_entry(hass, entry)
     hass.set_state(CoreState.running)
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
     await hass.async_block_till_done()
@@ -171,7 +171,7 @@ async def test_an_undone_move_is_not_repeated_on_the_next_start(
 
     # A person reloading it is asking for another try.
     with patch(f"{MODULE}.http_config.async_stage", AsyncMock()) as stage:
-        assert await async_setup_entry(hass, entry)
+        await async_setup_entry(hass, entry)
         await hass.async_block_till_done()
     assert stage.called
     assert restarts

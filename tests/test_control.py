@@ -181,5 +181,5 @@ async def test_a_built_in_copy_adds_no_sidebar_page(ready: HomeAssistant) -> Non
         patch(f"{MODULE}.panel_custom.async_register_panel") as register,
         patch("homeassistant.loader.Integration.is_built_in", new=True),
     ):
-        assert await async_setup_entry(ready, entry)
+        await async_setup_entry(ready, entry)
     register.assert_not_called()

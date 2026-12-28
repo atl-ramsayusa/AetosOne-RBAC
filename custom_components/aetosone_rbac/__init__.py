@@ -134,7 +134,7 @@ async def _async_serve_in_recovery_mode(hass: HomeAssistant) -> None:
             _LOGGER.exception("Could not serve AetosOne in recovery mode")
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up the RBAC proxy and its admin panel."""
     # The options flow writes to `options`; reading only `data` meant a changed
     # port was accepted, redisplayed, and silently ignored.
@@ -367,7 +367,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
 
     entry.async_on_unload(entry.add_update_listener(_async_reload))
-    return True
 
 
 def _refuse_tls(hass: HomeAssistant) -> None:
@@ -630,11 +629,11 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await _async_restore_network(hass, entry)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Stop the proxy and remove the panel."""
     data: RbacData | None = hass.data.pop(DATA_RBAC, None)
     if data is None:
-        return True
+        return
 
     # A recording is a temporary grant of full access, so it does not
     # outlive the thing that was granting it.
@@ -665,4 +664,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # and has to come back for the same reason.
         discovery.async_restore_internal_url(hass)
         await _async_restore_network(hass, entry)
-    return True
