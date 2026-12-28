@@ -1,7 +1,9 @@
 """AetosOne RBAC for AetosOne."""
 
+import asyncio
 import logging
 from pathlib import Path
+from typing import Any
 
 import aiohttp
 from homeassistant.components import frontend, panel_custom
@@ -9,7 +11,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import DOMAIN as HA_DOMAIN
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
@@ -22,6 +24,9 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers import (
     floor_registry as fr,
+)
+from homeassistant.helpers import (
+    issue_registry as ir,
 )
 from homeassistant.helpers import (
     label_registry as lr,
@@ -73,6 +78,11 @@ _LOGGER = logging.getLogger(__name__)
 # service itself has been called this throughout.
 SERVICE_RESTART = "restart"
 
+# How often to ask whether AetosOne has begun serving while it starts.
+SERVING_POLL_SECONDS = 1
+
+ISSUE_MOVE_UNDONE = "move_undone"
+
 REGISTRY_EVENTS = (
     er.EVENT_ENTITY_REGISTRY_UPDATED,
     dr.EVENT_DEVICE_REGISTRY_UPDATED,
@@ -88,23 +98,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # port was accepted, redisplayed, and silently ignored.
     config = {**entry.data, **entry.options}
 
-    # Before anything is built, and long before anything is staged. The config
-    # flow refuses this too, but a certificate can be added to an instance that
-    # was set up without one, and the move is what turns that into an outage:
-    # it would take the port AetosOne answers HTTPS on and start
-    # answering plaintext there. Refusing setup is the fail-closed direction --
-    # a proxy that came up here would forward plaintext to a TLS listener and
-    # serve nothing but errors, while looking installed.
-    if http_config.terminates_tls(hass):
-        raise ConfigEntryNotReady(
-            "AetosOne is serving HTTPS itself, and this proxy speaks "
-            "plain HTTP on both sides, so it cannot sit in front of it. Either "
-            "move the certificate to a reverse proxy in front of AetosOne "
-            "and clear SSL certificate under Settings > System > "
-            "Network, or remove this integration. This is not the same as "
-            "NGINX, Traefik or Cloudflare terminating TLS for you, which needs "
-            "no change and keeps working"
-        )
+    _refuse_tls(hass)
 
     store = RbacStore(hass)
     await store.async_load()
@@ -180,37 +174,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     proxy_port = config.get(CONF_PROXY_PORT, DEFAULT_PROXY_PORT)
     upstream_port = config.get(CONF_UPSTREAM_PORT, DEFAULT_UPSTREAM_PORT)
 
-    def _port_taken() -> str:
-        """Explain the one setup mistake that produces a bare bind error."""
-        return (
-            f"Port {proxy_port} is already in use, which is what happens when "
-            f"AetosOne is still answering on it. Move AetosOne to "
-            f"port {upstream_port} under Settings > System > Network first, "
-            f"then this can take over {proxy_port}."
-        )
-
     manage_http = config.get(CONF_MANAGE_HTTP, False)
 
-    if (
-        manage_http
-        and not entry.data.get(DATA_PREVIOUS_HTTP)
-        and http_config.is_aligned(hass, upstream_port)
-    ):
-        # Moved by a build that did not record where from. Without something
-        # here, removing this integration would leave the instance on loopback
-        # with nothing in front of it, which is the failure the restore exists
-        # to prevent -- and it would only be fixed for people who installed
-        # after this, which is the wrong half of them.
-        #
-        # What the move does is take the address AetosOne was on, so the
-        # port it was on is the port the proxy is on now. The bind address is
-        # not recoverable and is left out, which restores AetosOne's own
-        # default of every interface: reachable, which is the safe direction to
-        # be wrong in.
-        hass.config_entries.async_update_entry(
-            entry,
-            data={**entry.data, DATA_PREVIOUS_HTTP: {"server_port": proxy_port}},
-        )
+    if manage_http and http_config.is_aligned(hass, upstream_port):
+        _async_record_previous(hass, entry, proxy_port)
 
     async def _move_core() -> bool:
         """Stage AetosOne's move to loopback and restart into it.
@@ -261,70 +228,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.services.async_call(HA_DOMAIN, SERVICE_RESTART, blocking=False)
         return True
 
-    async def _confirm_move() -> bool:
-        """Make the move permanent, but only once the proxy really serves.
+    opening = asyncio.Lock()
+    confirmed = False
 
-        This is the interlock the whole thing rests on. Until it runs, AetosOne
-        reverts to its previous configuration by itself, so a proxy
-        that binds but cannot forward still leaves a way back in. Promoting on
-        `async_start` alone would throw that away, since binding a port says
-        nothing about whether anything answers on it.
+    async def _open_proxy() -> None:
+        """Bind the listener and confirm the move, whichever is still to do."""
+        nonlocal confirmed
+        async with opening:
+            if data.proxy is None:
+                proxy = await _async_create_proxy(hass, data, config)
+                try:
+                    await proxy.async_start()
+                except BaseException:
+                    # Including a cancel from an unload: nothing else holds this
+                    # proxy yet, so nothing else could release its port.
+                    await proxy.async_stop()
+                    raise
+                data.proxy = proxy
+                # The proxy is the real entry point on `proxy_port` from here
+                # on, whether this integration moved AetosOne's own listener or
+                # the person running it did that by hand -- either way the
+                # auto-detected internal URL, if nothing overrides it, would
+                # otherwise still name AetosOne's own port.
+                discovery.async_correct_internal_url(hass, proxy_port)
+            if not confirmed:
+                confirmed = await _async_confirm_move(hass, config)
 
-        Returns True if the move was confirmed and made permanent.
-        """
-        if not manage_http:
-            return False
-        bind = config.get(CONF_BIND_ADDRESS, DEFAULT_BIND_ADDRESS)
-        reachable = "127.0.0.1" if bind in ("0.0.0.0", "::", "") else bind
-        try:
-            async with async_get_clientsession(hass).get(
-                f"http://{reachable}:{proxy_port}/",
-                timeout=aiohttp.ClientTimeout(total=30),
-            ) as response:
-                served = response.status < 500
-        except (TimeoutError, aiohttp.ClientError) as err:
-            _LOGGER.error(
-                "The proxy is listening on %s but did not serve a request (%s), "
-                "so AetosOne's move has been left unconfirmed and will "
-                "revert by itself",
-                proxy_port,
-                err,
-            )
-            return False
-        if served:
-            await http_config.async_promote(hass)
-        return served
-
-    async def _start_proxy(_event: Event | None = None) -> None:
-        """Start the listener once AetosOne is serving."""
+    async def _start_proxy() -> None:
+        """Move AetosOne if needed, then serve. Only once it has started."""
         if await _move_core():
             return
-        # Every request now arrives from the proxy, so unless AetosOne is
-        # told to read a forwarded address it sees one client for the whole
-        # house. It only reads one from a peer it trusts, and rejects the
-        # request outright otherwise, so this is asked rather than assumed.
-        running = await http_config.async_running_or_empty(hass)
-        proxy = RbacProxy(
-            hass,
-            evaluator,
-            decider,
-            denylog,
-            upstream_host=config.get(CONF_UPSTREAM_HOST, DEFAULT_UPSTREAM_HOST),
-            upstream_port=upstream_port,
-            bind_address=config.get(CONF_BIND_ADDRESS, DEFAULT_BIND_ADDRESS),
-            port=proxy_port,
-            forward_client_ip=await http_config.async_trusts_loopback(hass),
-            trusted_proxies=[str(e) for e in (running.get("trusted_proxies") or [])],
-        )
-        await proxy.async_start()
-        data.proxy = proxy
-        # The proxy is the real entry point on `proxy_port` from here on,
-        # whether this integration moved AetosOne's own listener or the
-        # person running it did that by hand -- either way the auto-detected
-        # internal URL, if nothing overrides it, would otherwise still name
-        # AetosOne's own port.
-        discovery.async_correct_internal_url(hass, proxy_port)
-        if await _confirm_move():
+        await _open_proxy()
+        if confirmed:
             # Only once the move is permanent. Until then AetosOne may
             # still return to the port it came from, and an advertisement
             # pointing at the proxy would be the wrong one to leave behind.
@@ -332,7 +267,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # Dashboards can only be read once AetosOne has loaded them.
         await dashboard_entities.async_start()
 
-    async def _start_proxy_later(event: Event) -> None:
+    async def _open_while_starting() -> None:
+        """Serve as soon as AetosOne does, without waiting for it to finish.
+
+        AetosOne answers requests long before it has started: one integration
+        waiting for an offline device can hold the started event back for
+        minutes. Waiting for that event left the instance unreachable all that
+        time on every start, and on the first one let the five-minute revert
+        undo a move that was working. Nothing is let through early by this: the
+        roles are loaded, and what the catalogue does not know yet is refused.
+        """
+        host = config.get(CONF_UPSTREAM_HOST, DEFAULT_UPSTREAM_HOST)
+        await _async_wait_until_serving(hass, host, upstream_port)
+        try:
+            await _open_proxy()
+        except OSError as err:
+            # Tried again, and reported if it still fails, on the started event.
+            _LOGGER.debug("Could not open the proxy early: %s", err)
+
+    async def _start_proxy_later(_event: Event) -> None:
         """Start on the started event, where nothing can catch a raise."""
         # AetosOne removes a one-time listener when it fires, so calling
         # its unsubscribe afterwards asks for something that is already gone.
@@ -341,24 +294,190 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # shutdown, which is a bad way to spend a user's attention.
         if started in data.unsubscribes:
             data.unsubscribes.remove(started)
+        if (
+            manage_http
+            and not http_config.is_aligned(hass, upstream_port)
+            and await http_config.async_trial_failed(hass)
+        ):
+            _async_report_undone_move(hass, upstream_port)
+            return
         try:
-            await _start_proxy(event)
+            await _start_proxy()
         except OSError:
-            _LOGGER.error("%s", _port_taken())
+            _LOGGER.error("%s", _port_taken(proxy_port, upstream_port))
 
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_MOVE_UNDONE)
     if hass.is_running:
         try:
             await _start_proxy()
         except OSError as err:
-            raise ConfigEntryNotReady(_port_taken()) from err
+            raise ConfigEntryNotReady(_port_taken(proxy_port, upstream_port)) from err
     else:
         started = hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STARTED, _start_proxy_later
         )
         data.unsubscribes.append(started)
+        if http_config.is_aligned(hass, upstream_port):
+            data.unsubscribes.append(
+                hass.async_create_background_task(
+                    _open_while_starting(), "aetosone_rbac open while starting"
+                ).cancel
+            )
 
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
+
+
+def _refuse_tls(hass: HomeAssistant) -> None:
+    """Raise if AetosOne serves HTTPS itself, which nothing can sit in front of."""
+    # Before anything is built, and long before anything is staged. The config
+    # flow refuses this too, but a certificate can be added to an instance that
+    # was set up without one, and the move is what turns that into an outage:
+    # it would take the port AetosOne answers HTTPS on and start
+    # answering plaintext there. Refusing setup is the fail-closed direction --
+    # a proxy that came up here would forward plaintext to a TLS listener and
+    # serve nothing but errors, while looking installed.
+    if http_config.terminates_tls(hass):
+        raise ConfigEntryNotReady(
+            "AetosOne is serving HTTPS itself, and this proxy speaks "
+            "plain HTTP on both sides, so it cannot sit in front of it. Either "
+            "move the certificate to a reverse proxy in front of AetosOne "
+            "and clear SSL certificate under Settings > System > "
+            "Network, or remove this integration. This is not the same as "
+            "NGINX, Traefik or Cloudflare terminating TLS for you, which needs "
+            "no change and keeps working"
+        )
+
+
+def _port_taken(proxy_port: int, upstream_port: int) -> str:
+    """Explain the one setup mistake that produces a bare bind error."""
+    return (
+        f"Port {proxy_port} is already in use, which is what happens when "
+        f"AetosOne is still answering on it. Move AetosOne to "
+        f"port {upstream_port} under Settings > System > Network first, "
+        f"then this can take over {proxy_port}."
+    )
+
+
+@callback
+def _async_record_previous(
+    hass: HomeAssistant, entry: ConfigEntry, proxy_port: int
+) -> None:
+    """Record where AetosOne was before the move, if nothing did."""
+    if entry.data.get(DATA_PREVIOUS_HTTP):
+        return
+    # Moved by a build that did not record where from. Without something
+    # here, removing this integration would leave the instance on loopback
+    # with nothing in front of it, which is the failure the restore exists
+    # to prevent -- and it would only be fixed for people who installed
+    # after this, which is the wrong half of them.
+    #
+    # What the move does is take the address AetosOne was on, so the
+    # port it was on is the port the proxy is on now. The bind address is
+    # not recoverable and is left out, which restores AetosOne's own
+    # default of every interface: reachable, which is the safe direction to
+    # be wrong in.
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, DATA_PREVIOUS_HTTP: {"server_port": proxy_port}},
+    )
+
+
+async def _async_create_proxy(
+    hass: HomeAssistant, data: RbacData, config: dict[str, Any]
+) -> RbacProxy:
+    """Return the proxy this entry describes, not yet listening.
+
+    Every request now arrives from the proxy, so unless AetosOne is told to
+    read a forwarded address it sees one client for the whole house. It only
+    reads one from a peer it trusts, and rejects the request outright otherwise,
+    so this is asked rather than assumed.
+    """
+    running = await http_config.async_running_or_empty(hass)
+    return RbacProxy(
+        hass,
+        data.evaluator,
+        data.decider,
+        data.denylog,
+        upstream_host=config.get(CONF_UPSTREAM_HOST, DEFAULT_UPSTREAM_HOST),
+        upstream_port=config.get(CONF_UPSTREAM_PORT, DEFAULT_UPSTREAM_PORT),
+        bind_address=config.get(CONF_BIND_ADDRESS, DEFAULT_BIND_ADDRESS),
+        port=config.get(CONF_PROXY_PORT, DEFAULT_PROXY_PORT),
+        forward_client_ip=await http_config.async_trusts_loopback(hass),
+        trusted_proxies=[str(e) for e in (running.get("trusted_proxies") or [])],
+    )
+
+
+async def _async_confirm_move(hass: HomeAssistant, config: dict[str, Any]) -> bool:
+    """Make the move permanent, but only once the proxy really serves.
+
+    This is the interlock the whole thing rests on. Until it runs, AetosOne
+    reverts to its previous configuration by itself, so a proxy
+    that binds but cannot forward still leaves a way back in. Promoting on
+    `async_start` alone would throw that away, since binding a port says
+    nothing about whether anything answers on it.
+
+    Returns True if the move was confirmed and made permanent.
+    """
+    if not config.get(CONF_MANAGE_HTTP, False):
+        return False
+    proxy_port = config.get(CONF_PROXY_PORT, DEFAULT_PROXY_PORT)
+    bind = config.get(CONF_BIND_ADDRESS, DEFAULT_BIND_ADDRESS)
+    reachable = "127.0.0.1" if bind in ("0.0.0.0", "::", "") else bind
+    try:
+        async with async_get_clientsession(hass).get(
+            f"http://{reachable}:{proxy_port}/",
+            timeout=aiohttp.ClientTimeout(total=30),
+        ) as response:
+            served = response.status < 500
+    except (TimeoutError, aiohttp.ClientError) as err:
+        _LOGGER.error(
+            "The proxy is listening on %s but did not serve a request (%s), "
+            "so AetosOne's move has been left unconfirmed and will "
+            "revert by itself",
+            proxy_port,
+            err,
+        )
+        return False
+    if served:
+        await http_config.async_promote(hass)
+    return served
+
+
+async def _async_wait_until_serving(hass: HomeAssistant, host: str, port: int) -> None:
+    """Return once AetosOne answers a request, however long that takes."""
+    url = f"http://{host}:{port}/manifest.json"
+    session = async_get_clientsession(hass)
+    while True:
+        try:
+            async with session.get(
+                url, timeout=aiohttp.ClientTimeout(total=10)
+            ) as response:
+                if response.status == 200:
+                    return
+        except (TimeoutError, aiohttp.ClientError) as err:
+            _LOGGER.debug("AetosOne is not serving yet: %s", err)
+        await asyncio.sleep(SERVING_POLL_SECONDS)
+
+
+@callback
+def _async_report_undone_move(hass: HomeAssistant, upstream_port: int) -> None:
+    """Say that no role is enforced, and how to try the move again."""
+    _LOGGER.error(
+        "AetosOne's move to port %s was undone because it was not confirmed in "
+        "time, so no role is enforced. It is not tried again by itself, since "
+        "that would restart AetosOne on every start. Reload this integration to "
+        "try again",
+        upstream_port,
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_MOVE_UNDONE,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=ISSUE_MOVE_UNDONE,
+    )
 
 
 async def _async_register_panel(hass: HomeAssistant) -> None:

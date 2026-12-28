@@ -66,6 +66,10 @@
     "remote_ui_bypasses_roles": {
       "title": "Cloud remote access bypasses roles",
       "description": "Cloud remote access is on. Requests that arrive through the cloud relay are served by AetosOne's own server, not by the AetosOne RBAC proxy, so nobody coming in that way is held to a role. Turn remote access off in the cloud settings, or give only accounts that should have full access permission to sign in remotely."
+    },
+    "move_undone": {
+      "title": "Roles are not enforced: the move was undone",
+      "description": "AetosOne went back to its previous port because AetosOne RBAC did not confirm the new one in time. No role is enforced until this is resolved. To try again, reload AetosOne RBAC under Settings > Devices & services. AetosOne restarts once. If it happens again, check the log for errors from AetosOne RBAC."
     }
   }
 }

@@ -231,10 +231,31 @@ async def async_can_manage(hass: HomeAssistant) -> bool:
 
 
 async def async_current(hass: HomeAssistant) -> dict[str, Any]:
-    """Return the config AetosOne is running, as far as it is stored."""
+    """Return the config AetosOne is running, as far as it is stored.
+
+    A staged config that failed its trial stays in the store but is never
+    applied again, so it is not what AetosOne is running. Counting it would
+    record the loopback address as the one to go back to, and removing this
+    integration would then restore an instance nobody can reach.
+    """
     store = await _store(hass)
-    running = store.pending if store.pending is not None else store.stable
+    pending = store.pending
+    running = store.stable if pending is None or pending.get("error") else pending
     return dict(running or {})
+
+
+async def async_trial_failed(hass: HomeAssistant) -> bool:
+    """Return True if the last staged config was tried and undone.
+
+    Moving again by itself on the next start would fail the same way and
+    restart AetosOne on every start, so the caller leaves it to a person.
+    """
+    try:
+        store = await _store(hass)
+    except Exception as err:  # noqa: BLE001 -- see async_can_manage
+        _LOGGER.debug("Cannot read the staged HTTP config: %s", err)
+        return False
+    return bool(store.pending and store.pending.get("error"))
 
 
 async def async_running(hass: HomeAssistant) -> dict[str, Any]:
@@ -325,11 +346,24 @@ async def async_promote(hass: HomeAssistant) -> bool:
     Only ever called once the proxy has been proven to serve a request, which
     is the whole interlock: until then the five-minute revert is the way back
     in, and promoting early would throw it away.
+
+    On a start slower than those five minutes the trial can already be marked
+    as failed while AetosOne is still running on it. The proxy has just
+    answered on it, so it is staged afresh and confirmed: otherwise the next
+    start would go back to the old address for no reason.
     """
     try:
+        api_config, _ = _api()
         store = await _store(hass)
-        if store.pending is None:
+        pending = store.pending
+        if pending is None:
             return False
+        if pending.get("error"):
+            if store.active_config_type is not api_config.ActiveConfigType.PENDING:
+                return False
+            await store.async_set_pending(
+                {key: value for key, value in pending.items() if key not in _META_KEYS}
+            )
         await store.async_promote_pending()
     except (Unavailable, HomeAssistantError, OSError):
         _LOGGER.exception(

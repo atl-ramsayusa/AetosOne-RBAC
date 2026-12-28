@@ -132,6 +132,8 @@ The only identity such a request carries is the `ingress_session` cookie, and th
 
 The setup flow does this, and `http_config.py` is where. AetosOne cannot change its HTTP config while running -- a config is *staged*, applied on the next start, and reverted automatically unless something promotes it within five minutes -- so the move is one restart rather than a live reconfiguration.
 
+The proxy opens as soon as AetosOne answers a request, while it may still be starting. The started event waits for every integration, and one that keeps retrying an offline device can hold it back for longer than the five minutes a trial lasts. Waiting for that event undid a working move, and the next start moved it again, once per start. So a trial that was undone is also not staged again until a person reloads the integration, and a repair says so.
+
 That trial is what makes automating it safe. The promotion is deferred until the proxy has served a real request through the new arrangement, so a proxy that binds its port but cannot forward leaves the revert armed and AetosOne comes back where it was. Binding is not evidence of serving, which is why the check is a request and not a socket.
 
 By hand it is three steps and the order is not guessable: move the port first, install this, then set the server host to `127.0.0.1`, all under **Settings >

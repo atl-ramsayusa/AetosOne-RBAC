@@ -36,7 +36,7 @@ AetosOne RBAC answers on the port everyone uses now (8123) and passes on only wh
 4. Accept the offer to move AetosOne. It restarts once and comes back on the same address.
 5. Open **AetosOne RBAC** in the sidebar, clone a role, and assign it under **Users**.
 
-If AetosOne does not come back, it undoes the move by itself within five minutes. Removing the integration also moves it back. Roles are kept.
+If AetosOne does not come back, it undoes the move by itself within five minutes. A slow start is fine: the proxy opens as soon as AetosOne answers, not when every integration has loaded. A move that was undone is not repeated until you reload the integration. Removing the integration also moves it back. Roles are kept.
 
 ## What it does not cover
 
