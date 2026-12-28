@@ -33,6 +33,7 @@ from homeassistant.helpers import (
     label_registry as lr,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
@@ -179,9 +180,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     # on every launch, is refused it and hangs after login. Rebuilding once
     # more when AetosOne has finished starting captures whatever
     # registered in between.
-    data.unsubscribes.append(
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, catalog.rebuild)
-    )
+    data.unsubscribes.append(async_at_started(hass, catalog.rebuild))
     # A Companion app's webhook runs as its owner with Core's native permissions,
     # which the proxy never sees. Judge the commands in Core's own dispatcher.
     data.unsubscribes.append(async_guard_webhooks(hass))
