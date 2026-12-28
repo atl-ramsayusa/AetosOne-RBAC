@@ -33,6 +33,7 @@
     },
     "abort": {
       "already_configured": "AetosOne RBAC is already set up.",
+      "cannot_manage": "This version of AetosOne can't be moved automatically.",
       "tls_terminated": "AetosOne is serving HTTPS itself, with its own certificate under Settings > System > Network. This proxy speaks plain HTTP on both sides, so it cannot sit in front of it: taking the HTTPS port would mean answering plaintext on it.\n\nTo use this, put a reverse proxy such as NGINX, Traefik or Caddy in front of AetosOne to hold the certificate, then clear SSL certificate and SSL key here. That arrangement is supported and needs no other change.\n\nIf TLS is already terminated somewhere else, nothing needs doing: this message only appears when AetosOne holds the certificate itself."
     }
   },

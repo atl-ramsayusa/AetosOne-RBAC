@@ -133,6 +133,31 @@ class RbacConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"warning": await self._async_warning()},
         )
 
+    async def async_step_system(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Set up with the defaults, for the switch on the RBAC tab.
+
+        The person was told there that AetosOne moves and restarts, so there is
+        nothing left to ask.
+        """
+        self._async_abort_entries_match()
+        if http_config.terminates_tls(self.hass):
+            return self.async_abort(reason="tls_terminated")
+        if not await http_config.async_can_manage(self.hass):
+            return self.async_abort(reason="cannot_manage")
+        return self.async_create_entry(
+            title="AetosOne RBAC",
+            data={
+                CONF_PROXY_PORT: DEFAULT_PROXY_PORT,
+                CONF_BIND_ADDRESS: DEFAULT_BIND_ADDRESS,
+                CONF_UPSTREAM_HOST: DEFAULT_UPSTREAM_HOST,
+                CONF_UPSTREAM_PORT: DEFAULT_UPSTREAM_PORT,
+                **self._suggested(),
+                CONF_MANAGE_HTTP: True,
+            },
+        )
+
     @callback
     def _suggested(self) -> dict[str, Any]:
         """Return the ports to offer, read from the running server.
