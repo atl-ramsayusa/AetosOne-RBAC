@@ -1,0 +1,71 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "AetosOne RBAC",
+        "description": "This answers on the port your browsers already use and forwards to AetosOne, with each user's role applied on the way through.\n\nThe defaults suit most installations.\n\n{warning}",
+        "data": {
+          "proxy_port": "Proxy port",
+          "bind_address": "Bind address",
+          "upstream_host": "AetosOne host",
+          "upstream_port": "AetosOne port"
+        },
+        "data_description": {
+          "proxy_port": "The port browsers connect to: the one AetosOne answers on today, so nothing you already use has to be repointed.",
+          "bind_address": "Which network to answer on. 0.0.0.0 means all of them.",
+          "upstream_host": "Where AetosOne itself listens. Leave this as 127.0.0.1.",
+          "upstream_port": "Where AetosOne will answer instead. Nothing you use needs to know about this port."
+        }
+      },
+      "move": {
+        "title": "Move AetosOne out of the way",
+        "description": "Roles are only enforced on traffic that comes through here, so AetosOne has to stop answering on the network itself. Otherwise anyone can go straight round this with the token they already have.\n\nAetosOne can be moved to port {upstream_port}, reachable only from its own machine, leaving port {proxy_port} to this. It restarts once and comes back on {proxy_port} in about fifteen seconds.\n\nIf it does not come back, AetosOne undoes the change within five minutes and restarts again on {proxy_port} as it is now.{warning}",
+        "data": {
+          "manage_http": "Move AetosOne for me"
+        },
+        "data_description": {
+          "manage_http": "Leave this off to do it yourself under Settings > System > Network. Nothing is enforced until it is done."
+        }
+      }
+    },
+    "error": {
+      "port_conflict": "The proxy cannot listen on the same port as AetosOne."
+    },
+    "abort": {
+      "already_configured": "AetosOne RBAC is already set up.",
+      "tls_terminated": "AetosOne is serving HTTPS itself, with its own certificate under Settings > System > Network. This proxy speaks plain HTTP on both sides, so it cannot sit in front of it: taking the HTTPS port would mean answering plaintext on it.\n\nTo use this, put a reverse proxy such as NGINX, Traefik or Caddy in front of AetosOne to hold the certificate, then clear SSL certificate and SSL key here. That arrangement is supported and needs no other change.\n\nIf TLS is already terminated somewhere else, nothing needs doing: this message only appears when AetosOne holds the certificate itself."
+    }
+  },
+  "options": {
+    "error": {
+      "port_conflict": "The proxy cannot listen on the same port as AetosOne."
+    },
+    "step": {
+      "init": {
+        "title": "AetosOne RBAC",
+        "data": {
+          "proxy_port": "Proxy port",
+          "bind_address": "Bind address",
+          "upstream_host": "AetosOne host",
+          "upstream_port": "AetosOne port",
+          "manage_http": "Keep AetosOne out of the way",
+          "restore_network_on_removal": "Put AetosOne back if this is removed"
+        },
+        "data_description": {
+          "proxy_port": "The port browsers connect to: the one AetosOne answers on today, so nothing you already use has to be repointed.",
+          "bind_address": "Which network to answer on. 0.0.0.0 means all of them.",
+          "upstream_host": "Where AetosOne itself listens. Leave this as 127.0.0.1.",
+          "upstream_port": "Where AetosOne will answer instead. Nothing you use needs to know about this port.",
+          "manage_http": "Move AetosOne to the port above, reachable only from its own machine, restarting it if it is not there already.",
+          "restore_network_on_removal": "Removing or disabling this integration moves AetosOne back to the address it answered on before, and restarts it once. Leave this off and it stays where it is, reachable only from its own machine."
+        }
+      }
+    }
+  },
+  "issues": {
+    "remote_ui_bypasses_roles": {
+      "title": "Cloud remote access bypasses roles",
+      "description": "Cloud remote access is on. Requests that arrive through the cloud relay are served by AetosOne's own server, not by the AetosOne RBAC proxy, so nobody coming in that way is held to a role. Turn remote access off in the cloud settings, or give only accounts that should have full access permission to sign in remotely."
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "domain": "aetosone_rbac",
+  "name": "AetosOne RBAC",
+  "after_dependencies": [
+    "hassio",
+    "lovelace",
+    "mobile_app",
+    "zeroconf"
+  ],
+  "codeowners": [
+    "@ramsayusa-git"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "websocket_api",
+    "frontend",
+    "auth",
+    "panel_custom"
+  ],
+  "documentation": "https://github.com/atl-ramsayusa/AetosOne-RBAC",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/atl-ramsayusa/AetosOne-RBAC/issues",
+  "requirements": [],
+  "version": "0.30.1.1"
+}

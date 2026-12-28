@@ -1,0 +1,8 @@
+# The AetosOne Core release the suite is known to pass on, with its own test
+# package. Raise it together with Core, once the suite passes on the new one.
+pytest-homeassistant==2026.12.3
+pytest-xdist
+# The test package loads these unpinned; Core 2026.12.3 needs these versions.
+habluetooth==7.2.1
+bleak==3.0.2
+bluetooth-auto-recovery==1.6.4
