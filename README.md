@@ -28,13 +28,27 @@ AetosOne RBAC answers on the port everyone uses now (8123) and passes on only wh
 - AetosOne Core 2026.12 or newer. Tested on 2026.12.3.
 - AetosOne must not hold the HTTPS certificate itself. A reverse proxy in front of it is fine.
 
-## Install
+## Use
+
+AetosOne Core includes AetosOne RBAC, so there is nothing to install.
+
+1. Open **Settings > People** and choose the **RBAC** tab.
+2. Press **Turn on roles**. AetosOne moves and restarts once, and comes back on the same address.
+3. Clone a role and assign it under **Users**.
+
+To stop, press **Turn off roles** on the **Settings** part of the same tab. AetosOne moves back and restarts once. Your roles, and who has them, are kept for the next time.
+
+Only administrators can open the tab or turn roles on and off.
+
+## Install on a Core without the tab
 
 1. Make a backup.
 2. In the **Marketplace**, open the menu, choose **Custom repositories**, add `https://github.com/atl-ramsayusa/AetosOne-RBAC` with the type **Integration**, download **AetosOne RBAC** and restart. Without the Marketplace, copy `custom_components/aetosone_rbac` to `config/custom_components/` and restart.
 3. Go to **Settings > Devices & services > Add integration** and pick **AetosOne RBAC**.
 4. Accept the offer to move AetosOne. It restarts once and comes back on the same address.
 5. Open **AetosOne RBAC** in the sidebar, clone a role, and assign it under **Users**.
+
+After an update to a Core that includes it, the built-in copy takes over with the same roles and settings, and the page moves to **Settings > People**. The copy in `config/custom_components/` is no longer loaded.
 
 If AetosOne does not come back, it undoes the move by itself within five minutes. A slow start is fine: the proxy opens as soon as AetosOne answers, not when every integration has loaded. A move that was undone is not repeated until you reload the integration. Removing the integration also moves it back. Roles are kept.
 

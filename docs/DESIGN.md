@@ -166,6 +166,10 @@ This was learned the expensive way. Webhooks were refused at first, on the groun
 
 - Under Supervisor, **add-ons reach AetosOne over the Supervisor Unix socket** and auto-authenticate with no token at all. Any add-on with `homeassistant_api: true` is outside this boundary. The loopback setting itself is fine on Supervised: Supervisor reaches AetosOne over that socket rather than the network port.
 
+### Recovery mode
+
+AetosOne does not load config entries in recovery mode, but its network settings still say `127.0.0.1`. Without the proxy nobody could open the page that repairs the problem. The copy built into Core is therefore set up in recovery mode as well and serves the proxy with the same roles. A copy in `config/custom_components/` is not loaded in recovery mode or safe mode, so there the way back is the tunnel below.
+
 ### Recovery if you lock yourself out
 
 The owner account is always pass-through, in code, and cannot be restricted from the UI. Failing that, tunnel to AetosOne directly:
