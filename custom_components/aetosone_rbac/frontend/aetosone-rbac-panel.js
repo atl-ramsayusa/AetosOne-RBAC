@@ -1002,7 +1002,7 @@ class AetosoneRbacPanel extends HTMLElement {
     }
     return `<ha-card class="setup"><div class="card-content">
       <h2>Decide what each user can see and do</h2>
-      <p class="hint">Give people a role, such as read only, or make your own with
+      <p class="hint">Give people a role, such as Viewer Only, or make your own with
         only the rooms, devices, and dashboards they need.</p>
       <ul>
         <li>Nobody loses access until you give them a role.</li>
@@ -1116,7 +1116,7 @@ class AetosoneRbacPanel extends HTMLElement {
         editing a dashboard changes what its holders see without anyone
         reopening the role. A denial elsewhere still wins. The "also grants"
         column only adds entities the role could not read already: a role that
-        reads everything, like Read only, shows every entity on any dashboard it
+        reads everything, like Viewer Only, shows every entity on any dashboard it
         can open, whatever it says. "Can edit" is a different thing from the two
         before it: it says whether this role may change the dashboard's own
         layout -- its views and cards -- not what the role sees drawn on it.

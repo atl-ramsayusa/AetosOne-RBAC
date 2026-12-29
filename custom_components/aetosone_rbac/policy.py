@@ -494,7 +494,7 @@ def default_roles() -> dict[str, dict[str, Any]]:
         },
         ROLE_READ_ONLY: {
             "id": ROLE_READ_ONLY,
-            "name": "Read only",
+            "name": "Viewer Only",
             "description": "Read every entity; control nothing.",
             "system_generated": True,
             "allow": {CAT_ENTITIES: {SUBCAT_ALL: {POLICY_READ: True}}},
