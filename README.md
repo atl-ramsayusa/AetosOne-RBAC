@@ -17,7 +17,7 @@ Roles for the people in the house. You decide what each user can see and do in A
 | **When and where** | Days and hours, or which zone the person must be in |
 | **What they can change** | Nothing, everything, or parts of the settings |
 
-Hidden devices are never sent to that user's browser. Four roles are built in: Administrator, Editor, User and Read only. Clone one to change it. The owner account always keeps full access, and a user without a role keeps the access they have now.
+Hidden devices are never sent to that user's browser. Four roles are built in: Administrator, Editor, User and Viewer Only. Clone one to change it. The owner account always keeps full access, and a user without a role keeps the access they have now.
 
 ## How it works
 

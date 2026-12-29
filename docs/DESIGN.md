@@ -28,7 +28,7 @@ One exception to that default: a path AetosOne serves straight off disk. Static 
 
 A handler can also refuse non-administrators in its own body, with no decorator to read. `supervisor/api`, `mqtt/subscribe` and `subscribe_events` do, and Core's own check is the only thing that stopped a non-administrator, so a role held by an administrator who is not the owner passed the tier gate and then Core's check, and could restart Core or read every MQTT topic. The same inline-gate detection the REST views get is applied to websocket commands, and the payloads Core lets anyone send stay open (the allowlisted events of `subscribe_events`).
 
-The bell's `persistent_notification/*` is open to every role at the user tier, and the notifications are free text no entity list can narrow, so it is held back unless the role carries the Notifications capability. The User, Editor and Read only presets carry it; an administrative ceiling is left alone.
+The bell's `persistent_notification/*` is open to every role at the user tier, and the notifications are free text no entity list can narrow, so it is held back unless the role carries the Notifications capability. The User, Editor and Viewer Only presets carry it; an administrative ceiling is left alone.
 
 **3. App gate.** Hiding a dashboard, add-on or screen from the sidebar is cosmetic on its own, since the address bar still works, so the ways into a denied one are refused too. Three matches, in order of precision: the request names the app outright (`lovelace/config` carries its own `url_path`), an add-on is reached through a Supervisor endpoint naming its slug, or the convention that an app's data comes from commands sharing its name.
 
