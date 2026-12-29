@@ -63,7 +63,7 @@ async def entry_fixture(hass: HomeAssistant, socket_enabled: None) -> MockConfig
     # Called directly rather than through the config entry machinery: the
     # frontend package is not installed in a core checkout, so panel
     # registration cannot succeed here.
-    assert await async_setup_entry(hass, entry)
+    await async_setup_entry(hass, entry)
     await hass.async_block_till_done()
     yield entry
 
@@ -94,7 +94,7 @@ async def test_unload_releases_everything(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     """Unloading must leave no listener behind."""
-    assert await async_unload_entry(hass, entry)
+    await async_unload_entry(hass, entry)
     await hass.async_block_till_done()
     assert DATA_RBAC not in hass.data
 
@@ -160,14 +160,14 @@ async def test_a_reload_rebinds_the_port(
     writer.write(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
     await writer.drain()
 
-    assert await async_unload_entry(hass, entry)
+    await async_unload_entry(hass, entry)
     await hass.async_block_till_done()
 
     writer.close()
     with contextlib.suppress(OSError):
         await writer.wait_closed()
 
-    assert await async_setup_entry(hass, entry)
+    await async_setup_entry(hass, entry)
     await hass.async_block_till_done()
     assert hass.data[DATA_RBAC].proxy is not None
 
@@ -560,7 +560,7 @@ async def test_the_move_is_staged_and_the_proxy_waits_for_the_restart(
         ),
         patch("custom_components.aetosone_rbac.http_config.async_stage", _stage),
     ):
-        assert await async_setup_entry(hass, entry)
+        await async_setup_entry(hass, entry)
         await hass.async_block_till_done()
 
     assert staged == [
@@ -618,7 +618,7 @@ async def test_the_move_is_confirmed_only_once_the_proxy_serves(
         patch("custom_components.aetosone_rbac.async_get_clientsession") as session,
     ):
         session.return_value.get.return_value = served
-        assert await async_setup_entry(hass, entry)
+        await async_setup_entry(hass, entry)
         await hass.async_block_till_done()
         assert promote.called, "a proxy that answers must confirm the move"
 
@@ -660,7 +660,7 @@ async def test_a_loopback_only_instance_is_not_moved_again_on_reload(
     # which is exactly the representation that used to defeat alignment.
     server = SimpleNamespace(server_host="127.0.0.1", server_port=8123)
     with patch.object(hass, "http", server, create=True):
-        assert await async_setup_entry(hass, entry)
+        await async_setup_entry(hass, entry)
         await hass.async_block_till_done()
 
     assert not restarts, "an already-moved instance must not be moved again"
@@ -707,7 +707,7 @@ async def test_a_proxy_that_does_not_answer_leaves_the_move_to_revert(
             "custom_components.aetosone_rbac.http_config.async_promote", AsyncMock()
         ) as promote,
     ):
-        assert await async_setup_entry(hass, entry)
+        await async_setup_entry(hass, entry)
         await hass.async_block_till_done()
 
     assert not promote.called, "an unanswerable proxy must not confirm anything"

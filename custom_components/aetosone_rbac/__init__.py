@@ -16,6 +16,7 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
 )
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import (
     device_registry as dr,
 )
@@ -32,9 +33,11 @@ from homeassistant.helpers import (
     label_registry as lr,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.start import async_at_started
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from . import discovery, http_config, websocket_api
+from . import control, discovery, http_config, websocket_api
 from .catalog import Catalog
 from .const import (
     CONF_BIND_ADDRESS,
@@ -43,6 +46,7 @@ from .const import (
     CONF_RESTORE_ON_REMOVAL,
     CONF_UPSTREAM_HOST,
     CONF_UPSTREAM_PORT,
+    DATA_FORCE_RESTORE,
     DATA_PREVIOUS_HTTP,
     DATA_RBAC,
     DATA_STATIC_PATH_REGISTERED,
@@ -52,6 +56,7 @@ from .const import (
     DEFAULT_UPSTREAM_HOST,
     DEFAULT_UPSTREAM_PORT,
     DOMAIN,
+    PAGE_URL,
     PANEL_URL_PATH,
     STATIC_URL_PATH,
 )
@@ -92,7 +97,45 @@ REGISTRY_EVENTS = (
 )
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Offer the page, also while roles are off.
+
+    AetosOne Core ships this integration and sets it up on every start, so that
+    a new system has the RBAC tab without adding anything.
+    """
+    control.async_register(hass)
+    await _async_serve_page(hass)
+    if hass.config.recovery_mode:
+        await _async_serve_in_recovery_mode(hass)
+    return True
+
+
+async def _async_serve_in_recovery_mode(hass: HomeAssistant) -> None:
+    """Keep AetosOne reachable when it starts in recovery mode.
+
+    Recovery mode sets up no config entries, but does keep the network settings.
+    AetosOne would answer on its own machine only, with nothing in front of it,
+    exactly when somebody needs the page to repair it. So the proxy is started
+    here, with the same roles.
+    """
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        config = {**entry.data, **entry.options}
+        upstream_port = config.get(CONF_UPSTREAM_PORT, DEFAULT_UPSTREAM_PORT)
+        # Never from here into a restart: only when the move has been made.
+        if entry.disabled_by is not None or not http_config.is_aligned(
+            hass, upstream_port
+        ):
+            continue
+        try:
+            await async_setup_entry(hass, entry)
+        except HomeAssistantError:
+            _LOGGER.exception("Could not serve AetosOne in recovery mode")
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up the RBAC proxy and its admin panel."""
     # The options flow writes to `options`; reading only `data` meant a changed
     # port was accepted, redisplayed, and silently ignored.
@@ -137,9 +180,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # on every launch, is refused it and hangs after login. Rebuilding once
     # more when AetosOne has finished starting captures whatever
     # registered in between.
-    data.unsubscribes.append(
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, catalog.rebuild)
-    )
+    data.unsubscribes.append(async_at_started(hass, catalog.rebuild))
     # A Companion app's webhook runs as its owner with Core's native permissions,
     # which the proxy never sees. Judge the commands in Core's own dispatcher.
     data.unsubscribes.append(async_guard_webhooks(hass))
@@ -325,7 +366,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
 
     entry.async_on_unload(entry.add_update_listener(_async_reload))
-    return True
 
 
 def _refuse_tls(hass: HomeAssistant) -> None:
@@ -480,8 +520,8 @@ def _async_report_undone_move(hass: HomeAssistant, upstream_port: int) -> None:
     )
 
 
-async def _async_register_panel(hass: HomeAssistant) -> None:
-    """Serve the admin panel."""
+async def _async_serve_page(hass: HomeAssistant) -> None:
+    """Serve the files of the page that manages roles."""
     # aiohttp cannot unregister a route, so re-registering on reload raises and
     # the panel would be lost until a full restart.
     if not hass.data.get(DATA_STATIC_PATH_REGISTERED):
@@ -495,15 +535,24 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             ]
         )
         hass.data[DATA_STATIC_PATH_REGISTERED] = True
+
+
+async def _async_register_panel(hass: HomeAssistant) -> None:
+    """Serve the admin panel."""
+    await _async_serve_page(hass)
     # The panel module is fetched by the browser and cached. Without a version
     # in the URL, upgrading the integration leaves people on the old panel until
     # they clear their cache, which is not something to ask of them.
     integration = await async_get_integration(hass, DOMAIN)
+    if integration.is_built_in:
+        # AetosOne ships this together with a frontend that has the page as a tab
+        # under Settings > People, so it needs no place of its own.
+        return
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_URL_PATH,
         webcomponent_name="aetosone-rbac-panel",
-        module_url=f"{STATIC_URL_PATH}/aetosone-rbac-panel.js?v={integration.version}",
+        module_url=f"{PAGE_URL}?v={integration.version}",
         sidebar_title="AetosOne RBAC",
         sidebar_icon="mdi:shield-account",
         # Also reachable from Settings, through this integration's own card:
@@ -539,7 +588,7 @@ async def _async_restore_network(hass: HomeAssistant, entry: ConfigEntry) -> Non
     if not previous:
         # Never moved from here, so there is nothing of ours to undo.
         return
-    if not entry.options.get(
+    if not hass.data.get(DATA_FORCE_RESTORE) and not entry.options.get(
         CONF_RESTORE_ON_REMOVAL,
         entry.data.get(CONF_RESTORE_ON_REMOVAL, DEFAULT_RESTORE_ON_REMOVAL),
     ):
@@ -575,14 +624,15 @@ async def _async_restore_network(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Undo the move when the integration is removed."""
+    discovery.async_restore_internal_url(hass)
     await _async_restore_network(hass, entry)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Stop the proxy and remove the panel."""
     data: RbacData | None = hass.data.pop(DATA_RBAC, None)
     if data is None:
-        return True
+        return
 
     # A recording is a temporary grant of full access, so it does not
     # outlive the thing that was granting it.
@@ -613,4 +663,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # and has to come back for the same reason.
         discovery.async_restore_internal_url(hass)
         await _async_restore_network(hass, entry)
-    return True

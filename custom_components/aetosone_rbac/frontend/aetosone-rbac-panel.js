@@ -66,8 +66,18 @@ const TARGETS = [
 // "notfound", so they are not offered.
 const SYSTEM_PANELS = ["_my_redirect", "notfound", "app"];
 
-// The panel is mounted here, and everything after it is ours to route on.
+// The page is mounted on one of these, and everything after it is ours to route
+// on. AetosOne has it as a tab under Settings > People. Installed by hand on an
+// older version, it is a panel in the sidebar instead.
+const TAB_PATH = "/config/rbac";
 const PANEL_PATH = "/aetosone-rbac";
+const basePath = () =>
+  window.location.pathname.startsWith(TAB_PATH) ? TAB_PATH : PANEL_PATH;
+
+// While AetosOne restarts there is nothing to answer, so this is how often the
+// page asks again.
+const STATUS_POLL_MS = 3000;
+const SWITCH_LIMIT_MS = 15 * 60 * 1000;
 const TABS = ["roles", "users", "denials", "settings"];
 
 const DAYS = [
@@ -135,6 +145,13 @@ const STYLES = `
     padding: 12px 16px; border-bottom: 2px solid transparent; white-space: nowrap;
   }
   .tabs button[aria-selected="true"] { opacity: 1; border-bottom-color: currentColor; }
+  /* As a tab of the People page there is no header of our own to sit in. */
+  .embedded .tabs { padding: 0; margin-bottom: 16px;
+                    border-bottom: 1px solid var(--divider-color); }
+  .embedded .tabs button { color: var(--primary-text-color); }
+  .embedded .tabs button[aria-selected="true"] { color: var(--primary-color); }
+  .setup { max-width: 600px; margin: 0 auto; }
+  .setup ul { margin: 0 0 12px; padding-inline-start: 20px; line-height: 1.6; }
   /* Keyboard focus has to be visible for arrow-key navigation to be usable;
      the mouse never lands here so a visible ring on focus is not noise. */
   .tabs button:focus-visible { opacity: 1; outline: 2px solid currentColor;
@@ -344,7 +361,7 @@ const STYLES = `
 /** Read the open tab and role back out of the address bar. */
 function readUrl() {
   const parts = window.location.pathname
-    .slice(PANEL_PATH.length)
+    .slice(basePath().length)
     .split("/")
     .filter(Boolean);
   const tab = TABS.includes(parts[0]) ? parts[0] : "roles";
@@ -609,6 +626,19 @@ class AetosoneRbacPanel extends HTMLElement {
     // loading one.
     this._ready = false;
     this._narrow = false;
+    // Whether roles are on. Null until AetosOne has said so.
+    this._status = null;
+    // Set between pressing on or off and AetosOne having restarted.
+    this._switching = null;
+    this._statusTimer = null;
+    // Fixed at the start: by the time an answer arrives the person may have gone
+    // to another page, whose address is not ours to read.
+    this._base = basePath();
+  }
+
+  /** True when this is the tab under Settings > People. */
+  get _embedded() {
+    return this._base === TAB_PATH;
   }
 
   set narrow(value) {
@@ -640,7 +670,85 @@ class AetosoneRbacPanel extends HTMLElement {
     } catch (err) {
       // Not fatal: the elements arrive with any other panel the user opens.
     }
-    await this._refresh();
+    await this._loadStatus();
+  }
+
+  /**
+   * Ask whether roles are on, and show the role editor only if they are.
+   *
+   * Turning them on or off restarts AetosOne, so while that is going on the same
+   * question is asked again until the answer is the one that was asked for.
+   */
+  async _loadStatus() {
+    clearTimeout(this._statusTimer);
+    let again = false;
+    try {
+      this._status = await this._call("status");
+      const s = this._status;
+      if (this._switching === "on" && s.enforcing) this._switching = null;
+      // Before the restart AetosOne is still on its own machine only.
+      if (this._switching === "off" && !s.enabled && !s.isolated && !s.starting) {
+        this._switching = null;
+      }
+      // A setup that failed will not get better by waiting.
+      if (this._switching === "on" && s.error && !s.starting) this._switching = null;
+      again = this._switching !== null || (s.enabled && !s.loaded && !s.error);
+    } catch (err) {
+      // Expected while AetosOne restarts. Otherwise it is worth saying.
+      again = this._switching !== null;
+      if (!again) this._notice = { kind: "error", text: err.message || String(err) };
+    }
+    if (this._switching && Date.now() > this._switchUntil) {
+      this._switching = null;
+      again = false;
+      this._notice = {
+        kind: "warning",
+        text: "This takes longer than expected. Check the repairs and the logs.",
+      };
+    }
+    if (again && this.isConnected) {
+      this._statusTimer = setTimeout(() => this._loadStatus(), STATUS_POLL_MS);
+    }
+    if (!this._switching && this._status && this._status.loaded) {
+      await this._refresh();
+      return;
+    }
+    this._ready = true;
+    this._render();
+  }
+
+  async _switch(target) {
+    const on = target === "on";
+    if (
+      !(await this._confirm({
+        title: on ? "Turn on roles?" : "Turn off roles?",
+        text: on
+          ? "AetosOne restarts once. It can't be used for a few minutes."
+          : "Everyone gets back the access they had without roles. Your roles are " +
+            "kept. AetosOne restarts once.",
+        confirmText: on ? "Turn on and restart" : "Turn off and restart",
+        destructive: !on,
+      }))
+    ) {
+      return;
+    }
+    this._notice = null;
+    this._switching = target;
+    this._switchUntil = Date.now() + SWITCH_LIMIT_MS;
+    this._render();
+    try {
+      await this._call(on ? "enable" : "disable");
+    } catch (err) {
+      // The connection can go away before the answer does. Only an answer that
+      // says no is a failure.
+      if (err && err.code === "failed") {
+        this._switching = null;
+        this._notice = { kind: "error", text: err.message };
+        this._render();
+        return;
+      }
+    }
+    this._statusTimer = setTimeout(() => this._loadStatus(), STATUS_POLL_MS);
   }
 
   connectedCallback() {
@@ -655,12 +763,16 @@ class AetosoneRbacPanel extends HTMLElement {
       this._loadForTab();
     };
     window.addEventListener("popstate", this._onPopState);
+    // Shown again after another tab: what was being waited for may be there.
+    if (this._loaded && !this._ready) this._loadStatus();
+    else if (this._switching) this._loadStatus();
   }
 
   disconnectedCallback() {
     if (this._onPopState) window.removeEventListener("popstate", this._onPopState);
     if (this._recordTimer) clearInterval(this._recordTimer);
     this._recordTimer = null;
+    clearTimeout(this._statusTimer);
   }
 
   /**
@@ -671,10 +783,13 @@ class AetosoneRbacPanel extends HTMLElement {
    * disagreeing about where you are.
    */
   _syncUrl(replace = false) {
+    // An answer can arrive after the person left. Their new page keeps its
+    // address.
+    if (!this.isConnected || basePath() !== this._base) return;
     const path =
       this._tab === "roles" && this._selected
-        ? `${PANEL_PATH}/roles/${encodeURIComponent(this._selected)}`
-        : `${PANEL_PATH}/${this._tab}`;
+        ? `${this._base}/roles/${encodeURIComponent(this._selected)}`
+        : `${this._base}/${this._tab}`;
     if (window.location.pathname === path) return;
     window.history[replace ? "replaceState" : "pushState"](null, "", path);
     this.dispatchEvent(
@@ -758,13 +873,20 @@ class AetosoneRbacPanel extends HTMLElement {
       : null;
   }
 
+  /** True while there are roles to manage, rather than only a switch. */
+  get _managing() {
+    return !this._switching && Boolean(this._status && this._status.loaded);
+  }
+
   _render() {
     if (!this.shadowRoot) return;
     this.shadowRoot.innerHTML = `<style>${STYLES}</style>${this._chrome()}`;
     const bar = this.shadowRoot.querySelector("ha-top-app-bar-fixed");
     if (bar) bar.narrow = this._narrow;
-    if (this._tab === "roles") this._mountEditor();
-    else if (this._tab === "settings") this._mountSettings();
+    if (this._managing) {
+      if (this._tab === "roles") this._mountEditor();
+      else if (this._tab === "settings") this._mountSettings();
+    }
     this._wire();
     this._syncRecordPoll();
     // A render replaces the whole shadow root, so an open confirmation has to be
@@ -790,6 +912,12 @@ class AetosoneRbacPanel extends HTMLElement {
     if (this._notice) {
       const type = this._notice.kind === "ok" ? "success" : this._notice.kind;
       banners += `<ha-alert alert-type="${esc(type)}">${esc(this._notice.text)}</ha-alert>`;
+    }
+
+    if (this._managing && !this._status.enforcing && !this._status.starting) {
+      banners += `<ha-alert alert-type="warning">Roles are not applied yet, because
+        AetosOne can still be reached without them. Check the settings tab and the
+        repairs.</ha-alert>`;
     }
 
     // A proper ARIA tablist, not just styled buttons: each tab carries its
@@ -822,7 +950,8 @@ class AetosoneRbacPanel extends HTMLElement {
         <div class="spinner" role="progressbar" aria-label="Loading"></div>
         <p class="hint">Loading&hellip;</p>
       </div>`;
-    } else if (this._tab === "roles") body = this._rolesView();
+    } else if (!this._managing) body = this._setupView();
+    else if (this._tab === "roles") body = this._rolesView();
     else if (this._tab === "users") body = this._usersView();
     else if (this._tab === "settings") body = this._settingsView();
     else body = this._denialsView();
@@ -834,14 +963,56 @@ class AetosoneRbacPanel extends HTMLElement {
     // The panel is labelled by its active tab and focusable, so moving into it
     // from the tab strip lands somewhere and a screen reader announces which
     // tab it belongs to.
+    const strip = this._managing
+      ? `<div slot="subRow" class="tabs" role="tablist"
+          aria-label="AetosOne RBAC sections">${tabs}</div>`
+      : "";
+    const page = this._managing
+      ? `<div id="rbac-tabpanel" role="tabpanel"
+          tabindex="0" aria-labelledby="tab-${this._tab}">${banners}${body}</div>`
+      : `${banners}${body}`;
+    if (this._embedded) {
+      return `<div class="wrap embedded">${strip}${page}</div>`;
+    }
     return `
       <ha-top-app-bar-fixed>
         <div slot="title">AetosOne RBAC</div>
-        <div slot="subRow" class="tabs" role="tablist"
-          aria-label="AetosOne RBAC sections">${tabs}</div>
-        <div class="wrap" id="rbac-tabpanel" role="tabpanel"
-          tabindex="0" aria-labelledby="tab-${this._tab}">${banners}${body}</div>
+        ${strip}
+        <div class="wrap">${page}</div>
       </ha-top-app-bar-fixed>`;
+  }
+
+  /** What there is to see while roles are off, or on their way on or off. */
+  _setupView() {
+    const s = this._status || {};
+    if (this._switching || (s.enabled && !s.error)) {
+      const doing = this._switching === "off" ? "off" : "on";
+      return `<div class="loading">
+        <div class="spinner" role="progressbar" aria-label="Restarting"></div>
+        <p class="hint">Turning ${doing} roles. AetosOne restarts, which can take a
+          few minutes. This page continues by itself.</p>
+      </div>`;
+    }
+    if (s.enabled) {
+      return `<ha-card class="setup"><div class="card-content">
+        <h2>Roles could not start</h2>
+        <p class="hint">${esc(s.error)}</p>
+        <div class="actions"><ha-button id="switch-off">Turn off roles</ha-button></div>
+      </div></ha-card>`;
+    }
+    return `<ha-card class="setup"><div class="card-content">
+      <h2>Decide what each user can see and do</h2>
+      <p class="hint">Give people a role, such as read only, or make your own with
+        only the rooms, devices, and dashboards they need.</p>
+      <ul>
+        <li>Nobody loses access until you give them a role.</li>
+        <li>The owner always keeps full access.</li>
+        <li>AetosOne restarts once and keeps its address.</li>
+      </ul>
+      <div class="actions">
+        <ha-button id="switch-on">Turn on roles</ha-button>
+      </div>
+    </div></ha-card>`;
   }
 
   _rolesView() {
@@ -2154,7 +2325,10 @@ class AetosoneRbacPanel extends HTMLElement {
           the connection this page is using. Reload afterwards.</p>
         <div id="settings-fields"></div>
 
-        <h3>Network lockdown</h3>
+        ${
+          this._embedded
+            ? ""
+            : `<h3>Network lockdown</h3>
         <p class="hint">When enabled, AetosOne is moved to answer only on
           its own machine and restarted. The proxy becomes the only way in from
           the network, which is what makes the roles enforceable. Without this,
@@ -2165,7 +2339,8 @@ class AetosoneRbacPanel extends HTMLElement {
             <ha-switch id="set-manage-http" ${s.manage_http ? "checked" : ""}></ha-switch>
             <span class="check-label">Manage HTTP configuration</span>
           </div>
-        </div>
+        </div>`
+        }
 
         <h3>Dashboards</h3>
         <p class="hint">A dashboard's contents decide what the roles holding it
@@ -2176,7 +2351,7 @@ class AetosoneRbacPanel extends HTMLElement {
         </div>
 
         ${
-          s.moved
+          s.moved && !this._embedded
             ? `<h3>Uninstalling</h3>
         <p class="hint">This integration moved AetosOne to answer only on
           its own machine. If it is removed or disabled and nothing puts that
@@ -2194,6 +2369,16 @@ class AetosoneRbacPanel extends HTMLElement {
         <div class="actions">
           <ha-button id="save-settings" raised>Save</ha-button>
         </div>
+        ${
+          this._embedded
+            ? `<h3>Turn off</h3>
+        <p class="hint">Everyone gets back the access they had without roles. Your
+          roles and who has them are kept for when you turn this on again.</p>
+        <div class="actions">
+          <ha-button id="switch-off">Turn off roles</ha-button>
+        </div>`
+            : ""
+        }
       </div>
     </ha-card>`;
   }
@@ -2478,6 +2663,8 @@ class AetosoneRbacPanel extends HTMLElement {
     on("delete", () => this._deleteRole());
     on("save-bindings", () => this._saveBindings());
     on("load-denials", () => this._loadDenials());
+    on("switch-on", () => this._switch("on"));
+    on("switch-off", () => this._switch("off"));
 
     // The denials filter updates the table in place rather than re-rendering
     // the tab: a full render on every keystroke would take focus off the field
@@ -2793,7 +2980,7 @@ class AetosoneRbacPanel extends HTMLElement {
           <h2 id="modal-title">${esc(title)}</h2>
           <p id="modal-text">${esc(text)}</p>
           <div class="modal-actions">
-            <ha-button id="modal-cancel">${esc(dismissText || "Cancel")}</ha-button>
+            <ha-button id="modal-cancel" appearance="plain">${esc(dismissText || "Cancel")}</ha-button>
             <ha-button id="modal-confirm" class="${destructive ? "destructive" : ""}"
               >${esc(confirmText || "Delete")}</ha-button>
           </div>

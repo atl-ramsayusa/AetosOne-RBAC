@@ -135,7 +135,7 @@ async def test_nothing_is_reachable_before_the_proxy_starts(
     entry.add_to_hass(hass)
 
     hass.set_state(CoreState.not_running)
-    assert await async_setup_entry(hass, entry)
+    await async_setup_entry(hass, entry)
 
     # The window itself: set up, enforcing nothing, proxy not yet started.
     assert hass.data[DATA_RBAC].proxy is None, "precondition: the start is deferred"
@@ -149,5 +149,5 @@ async def test_nothing_is_reachable_before_the_proxy_starts(
     hass.set_state(CoreState.running)
     assert hass.data[DATA_RBAC].proxy is not None, "and then it takes the port"
 
-    assert await async_unload_entry(hass, entry)
+    await async_unload_entry(hass, entry)
     await hass.async_block_till_done()

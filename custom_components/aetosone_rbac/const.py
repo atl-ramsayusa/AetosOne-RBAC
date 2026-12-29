@@ -41,6 +41,7 @@ DEFAULT_UPSTREAM_PORT: Final = 8124
 
 PANEL_URL_PATH: Final = "aetosone-rbac"
 STATIC_URL_PATH: Final = "/aetosone_rbac_static"
+PAGE_URL: Final = f"{STATIC_URL_PATH}/aetosone-rbac-panel.js"
 
 # The names AetosOne Core's own actions go by. Both reach the same action.
 CORE_SERVICE_DOMAINS: Final = ("aetosone", "homeassistant")
@@ -257,6 +258,10 @@ DATA_RBAC: "HassKey[RbacData]" = HassKey(DOMAIN)
 # aiohttp routes cannot be removed, so the static path is registered once for
 # the lifetime of the process rather than per config entry.
 DATA_STATIC_PATH_REGISTERED: HassKey[bool] = HassKey(f"{DOMAIN}_static")
+
+# Set while roles are being turned off from the page, where the network settings
+# are always restored.
+DATA_FORCE_RESTORE: HassKey[bool] = HassKey(f"{DOMAIN}_force_restore")
 # The internal URL this integration set, so a later correction can tell its own
 # work from a person's. Kept outside `DATA_RBAC` because it has to survive the
 # unload that reads it: the value is put back as the entry goes away.

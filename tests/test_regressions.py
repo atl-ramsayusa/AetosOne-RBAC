@@ -1603,7 +1603,7 @@ async def test_a_fired_one_time_listener_is_not_unsubscribed_again(
     # `starting` and `running`, so setting up while starting takes the
     # immediate path and never registers the listener this is about.
     hass.set_state(CoreState.not_running)
-    assert await async_setup_entry(hass, entry)
+    await async_setup_entry(hass, entry)
     deferred = len(hass.data[DATA_RBAC].unsubscribes)
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
@@ -1615,7 +1615,7 @@ async def test_a_fired_one_time_listener_is_not_unsubscribed_again(
         "the listener that has already fired must not be unsubscribed again"
     )
 
-    assert await async_unload_entry(hass, entry)
+    await async_unload_entry(hass, entry)
 
 
 def _free_port() -> int:
@@ -1659,7 +1659,7 @@ async def test_a_view_registered_after_setup_is_reclassified_on_start(
 
     # Not running, so the started listener is registered rather than skipped.
     hass.set_state(CoreState.not_running)
-    assert await async_setup_entry(hass, entry)
+    await async_setup_entry(hass, entry)
     catalog = hass.data[DATA_RBAC].catalog
 
     # A user-level view that comes into being only now -- after setup already
@@ -1688,7 +1688,7 @@ async def test_a_view_registered_after_setup_is_reclassified_on_start(
             "the started rebuild must reclassify a view registered after setup"
         )
     finally:
-        assert await async_unload_entry(hass, entry)
+        await async_unload_entry(hass, entry)
 
 
 async def test_a_role_can_refuse_one_ordinary_service(
