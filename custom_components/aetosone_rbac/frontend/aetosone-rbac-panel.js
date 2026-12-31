@@ -100,6 +100,14 @@ const BLURBS = {
   location: "Only while the person is at a place, or away from it.",
 };
 
+// How long to give someone, besides a date of one's own.
+const ENDS_IN = [
+  { days: 0, label: "No end" },
+  { days: 1, label: "1 day" },
+  { days: 3, label: "3 days" },
+  { days: 7, label: "1 week" },
+];
+
 // What tapping a room offers. The empty value removes the room's exception.
 const AREA_ACCESS = [
   { value: "", label: "Same as role" },
@@ -477,6 +485,8 @@ const STYLES = `
                      font-weight: var(--ha-font-weight-medium, 500); }
   .person .who .hint { margin: 2px 0 0; }
   .person .chips { grid-column: 2 / -1; }
+  .person .ends { grid-column: 2 / -1; }
+  .person .ends .chips { margin: 8px 0 12px; }
   .chip { min-height: 36px; }
   .chip:disabled { cursor: default; opacity: .6; }
   @media (pointer: coarse) { .chip { min-height: 44px; padding: 5px 16px; } }
@@ -810,6 +820,9 @@ class AetosoneRbacPanel extends HTMLElement {
     this._changesOpen = false;
     // Role choices on the Users tab that are not saved yet, by user id.
     this._bindDraft = {};
+    // When someone's access ends, not saved yet. Null is "no end".
+    this._endDraft = {};
+    this._openEnd = null;
     this._userFilter = "";
     // The access check: who, what, and the last answer.
     this._check = { user: "", entity: "", result: null, error: "" };
@@ -1006,7 +1019,7 @@ class AetosoneRbacPanel extends HTMLElement {
       this._syncUrl(true);
       if (!keepDraft) {
         this._loadDraft();
-        this._bindDraft = {};
+        this._dropBindings();
       }
     } catch (err) {
       this._notice = { kind: "error", text: err.message || String(err) };
@@ -1237,7 +1250,14 @@ class AetosoneRbacPanel extends HTMLElement {
         `data-open-role="${esc(id)}"`
       );
     }
-    const without = people.length - assigned.length;
+    for (const user of people.filter((u) => u.ended)) {
+      add(
+        `Access for ${user.name || user.user_id} has ended. They can still sign in, but see nothing.`,
+        "Open Users",
+        'data-go="users"'
+      );
+    }
+    const without = people.filter((u) => !u.role_ids.length && !u.ended && !u.ends).length;
     if (without) {
       add(
         `${without === 1 ? "1 person has" : `${without} people have`} no role, so nothing limits them beyond their AetosOne group.`,
@@ -1394,13 +1414,18 @@ class AetosoneRbacPanel extends HTMLElement {
     if (!result.pass_through && !result.assigned) {
       lines.push("They have no role, so the one that matches their AetosOne group counts.");
     }
+    if (!result.pass_through && !result.roles.length) {
+      lines.push("Their role was deleted, so they have no access.");
+    } else if (person.ends && !person.ended) {
+      lines.push(`Their access ends ${this._endWords(person.ends)}.`);
+    }
     if (result.options && level === "control") {
       lines.push(`They may only choose: ${result.options.join(", ")}.`);
     }
     const roles = result.roles
       .map(
         (role) => `<li><button class="link" data-open-role="${esc(role.role_id)}"
-          data-open-section="${role.inactive ? (role.inactive === "hours" ? "hours" : "location") : "entities"}"
+          data-open-section="${{ hours: "hours", location: "location" }[role.inactive] || "entities"}"
           >${esc(role.name)}</button>: ${esc(this._because(role))}</li>`
       )
       .join("");
@@ -1413,6 +1438,7 @@ class AetosoneRbacPanel extends HTMLElement {
 
   /** Why one role gives what it gives, in words. */
   _because(role) {
+    if (role.inactive === "ended") return "not in force, because their access has ended.";
     if (role.inactive === "hours") return "not in force at this hour.";
     if (role.inactive === "location") {
       return "not in force, because of where they are or because that is not known.";
@@ -2948,7 +2974,121 @@ class AetosoneRbacPanel extends HTMLElement {
 
   _changedBindings() {
     const key = (ids) => [...ids].sort().join(" ");
-    return this._bindings.filter((user) => key(this._rolesOf(user)) !== key(user.role_ids));
+    return this._bindings.filter(
+      (user) =>
+        key(this._rolesOf(user)) !== key(user.role_ids) ||
+        // Without a role there is nothing to end.
+        (this._rolesOf(user).length > 0 && this._endChanged(user))
+    );
+  }
+
+  _endChanged(user) {
+    const picked = this._endDraft[user.user_id];
+    if (picked === undefined) return false;
+    // An end that could not be read is listed as passed, without a date.
+    return picked !== (user.ends || null) || (user.ended && !user.ends);
+  }
+
+  _dropBindings() {
+    this._bindDraft = {};
+    this._endDraft = {};
+    this._openEnd = null;
+  }
+
+  /** When a user's access ends, saved or not: "YYYY-MM-DD HH:MM:SS" or null. */
+  _endOf(user) {
+    const picked = this._endDraft[user.user_id];
+    return picked === undefined ? user.ends || null : picked;
+  }
+
+  /** The clock of the home `days` from now, in the shape the picker takes. */
+  _homeTime(days = 0) {
+    const zone = ((this._hass || {}).config || {}).time_zone;
+    // Swedish writes a date the way the picker does.
+    const now = new Date(Date.now() + days * DAY_S * 1000).toLocaleString("sv-SE", {
+      timeZone: zone || undefined,
+    });
+    return `${now.slice(0, 16)}:00`;
+  }
+
+  _endWords(end) {
+    // Read as it is written: it is already the time in the home.
+    const [y, mo, d, h, mi] = end.split(/[- :]/).map(Number);
+    return new Date(y, mo - 1, d, h, mi).toLocaleString((this._hass || {}).language, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  _endLabel(user) {
+    const end = this._endOf(user);
+    if (user.ended && !this._endChanged(user)) {
+      return end ? `Access ended ${this._endWords(end)}` : "Access ended";
+    }
+    return end ? `Access ends ${this._endWords(end)}` : "Set when access ends";
+  }
+
+  /** The end of one person's access: a line that opens into the choices. */
+  _mountEnd(host) {
+    const user = this._bindings.find((u) => u.user_id === host.dataset.ends);
+    const focused = this.shadowRoot.activeElement;
+    const held = focused && host.contains(focused) ? focused.dataset.keep : null;
+    host.innerHTML = "";
+    if (!user || !this._rolesOf(user).length) return;
+    const open = this._openEnd === user.user_id;
+    host.innerHTML = `<button class="link" data-keep="end" aria-expanded="${open}"
+        >${esc(this._endLabel(user))}</button>
+      ${
+        open
+          ? `<p class="hint" style="margin:0">After this they can still sign in, but see and
+              control nothing. Uses the clock of the home.</p>
+            <div class="chips" role="group" aria-label="How long">${ENDS_IN.map(
+              (o) => `<button class="chip" data-days="${o.days}" data-keep="days ${o.days}"
+                aria-pressed="${o.days === 0 && !this._endOf(user) && (!user.ended || this._endChanged(user))}">${o.label}</button>`
+            ).join("")}</div>`
+          : ""
+      }`;
+    host.querySelector(".link").addEventListener("click", () => {
+      this._openEnd = open ? null : user.user_id;
+      this._refreshBindings();
+    });
+    host.querySelectorAll("[data-days]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const days = Number(chip.dataset.days);
+        this._endDraft[user.user_id] = days ? this._homeTime(days) : null;
+        this._refreshBindings();
+      });
+    });
+    if (open) {
+      const pick = document.createElement("ha-selector");
+      pick.hass = this._hass;
+      pick.selector = { datetime: {} };
+      pick.label = "Or pick a date and time";
+      pick.required = false;
+      pick.value = this._endOf(user) || undefined;
+      pick.addEventListener("value-changed", (event) => {
+        event.stopPropagation();
+        const value = event.detail.value || null;
+        pick.value = value || undefined;
+        this._endDraft[user.user_id] = value;
+        // Only the words around it: drawing the picker again would take the
+        // focus out of the field being typed in.
+        host.querySelector(".link").textContent = this._endLabel(user);
+        host.querySelector('[data-days="0"]').setAttribute("aria-pressed", String(!value));
+        this._refreshBindings(false);
+      });
+      host.append(pick);
+    }
+    if (held) {
+      const again = [...host.querySelectorAll("[data-keep]")].find(
+        (el) => el.dataset.keep === held
+      );
+      if (again) again.focus();
+    }
   }
 
   _userNote(user) {
@@ -2956,9 +3096,13 @@ class AetosoneRbacPanel extends HTMLElement {
     if (this._rolesOf(user).length) {
       return this._rolesOf(user).length > 1 ? "Has everything any of these roles allows." : "";
     }
-    return `No role, so they keep the access AetosOne gives them (${
-      user.is_admin ? "Administrator" : "User"
-    }).`;
+    const group = user.is_admin ? "Administrator" : "User";
+    if (user.ends || user.ended) {
+      return user.role_ids.length
+        ? `Without a role they get back the access AetosOne gives them (${group}). To keep them out, leave the role on.`
+        : "Their role was deleted, so they have no access until you pick another.";
+    }
+    return `No role, so they keep the access AetosOne gives them (${group}).`;
   }
 
   _usersView() {
@@ -2984,6 +3128,7 @@ class AetosoneRbacPanel extends HTMLElement {
           <ha-button appearance="plain" data-check-user="${esc(user.user_id)}"
             aria-label="Check access for ${esc(name)}">Check access</ha-button>
           ${chips}
+          ${user.is_owner ? "" : `<div class="ends" data-ends="${esc(user.user_id)}"></div>`}
         </div>`;
       })
       .join("");
@@ -2993,7 +3138,8 @@ class AetosoneRbacPanel extends HTMLElement {
         <h2>Users</h2>
         <p class="hint">Tap a role to give it to someone or take it away. Anyone
           without a role keeps the access AetosOne already gives them, so you can
-          start with one person. The owner is always unrestricted, and that is
+          start with one person. Set when access ends for a guest, and it stops
+          by itself. The owner is always unrestricted, and that is
           the way back in if a role locks you out.</p>
         ${
           this._bindings.length > 6
@@ -3013,7 +3159,7 @@ class AetosoneRbacPanel extends HTMLElement {
   }
 
   /** Bring the Users tab in step with what has been picked, in place. */
-  _refreshBindings() {
+  _refreshBindings(ends = true) {
     const root = this.shadowRoot;
     const bar = root.getElementById("bindings-bar");
     if (!bar) return;
@@ -3030,6 +3176,7 @@ class AetosoneRbacPanel extends HTMLElement {
       );
       if (note) note.textContent = this._userNote(user);
     }
+    if (ends) root.querySelectorAll("[data-ends]").forEach((el) => this._mountEnd(el));
     const needle = this._userFilter.trim().toLowerCase();
     let shown = 0;
     root.querySelectorAll("[data-person]").forEach((row) => {
@@ -3402,7 +3549,7 @@ class AetosoneRbacPanel extends HTMLElement {
       this._render();
     });
     on("discard-bindings", () => {
-      this._bindDraft = {};
+      this._dropBindings();
       this._render();
     });
     root.querySelectorAll("[data-pick]").forEach((chip) => {
@@ -3874,7 +4021,7 @@ class AetosoneRbacPanel extends HTMLElement {
     if (leave) {
       // Dropped for real, or coming back would show them as if they were stored.
       this._loadDraft();
-      this._bindDraft = {};
+      this._dropBindings();
     }
     return leave;
   }
@@ -3885,15 +4032,15 @@ class AetosoneRbacPanel extends HTMLElement {
     const ok = await this._confirm({
       title: `Delete the role "${name}"?`,
       text:
-        "Anyone who had it falls back to their AetosOne group. " +
-        "This cannot be undone.",
+        "Anyone who had it falls back to their AetosOne group, except people whose " +
+        "access has an end: they are left with no access. This cannot be undone.",
       confirmText: "Delete",
     });
     if (!ok) return;
     this._guard(async () => {
       await this._call("roles/delete", { role_id: this._selected });
       this._selected = null;
-    }, "Role deleted; anyone who had it falls back to their AetosOne group.");
+    }, "Role deleted.");
   }
 
   _saveBindings() {
@@ -3902,6 +4049,8 @@ class AetosoneRbacPanel extends HTMLElement {
         await this._call("bindings/set", {
           user_id: user.user_id,
           role_ids: this._rolesOf(user),
+          // Only when it was touched. Left out, the server keeps what it has.
+          ...(this._endChanged(user) ? { ends: this._endOf(user) } : {}),
         });
       }
     }, "Assignments saved.");

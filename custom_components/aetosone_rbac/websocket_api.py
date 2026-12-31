@@ -6,6 +6,8 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import const as ws_const
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.util import dt as dt_util
 
 from . import preview, record
 from .const import (
@@ -28,6 +30,8 @@ from .const import (
 from .policy import ROLE_SCHEMA
 from .starters import starters
 from .util import is_loopback_bind
+
+ENDS_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 COMMANDS = (
     "roles/list",
@@ -186,6 +190,7 @@ async def handle_bindings_list(
 ) -> None:
     """Return every user alongside the roles bound to them."""
     store = _data(hass).store
+    now = dt_util.utcnow()
     users = await hass.auth.async_get_users()
     connection.send_result(
         msg["id"],
@@ -197,6 +202,12 @@ async def handle_bindings_list(
                 "is_admin": user.is_admin,
                 "system_generated": user.system_generated,
                 "role_ids": store.bindings.get(user.id, []),
+                # On the home's own clock, like the hours of a role, and in the
+                # shape a date and time picker takes.
+                "ends": dt_util.as_local(end).strftime(ENDS_FORMAT)
+                if (end := store.access_ends.get(user.id)) is not None and end.year > 1
+                else None,
+                "ended": end is not None and now >= end,
             }
             for user in users
             if not user.system_generated
@@ -210,15 +221,39 @@ async def handle_bindings_list(
         vol.Required("type"): f"{DOMAIN}/bindings/set",
         vol.Required("user_id"): str,
         vol.Required("role_ids"): [str],
+        # When their access ends, on the home's own clock. None is never, and
+        # leaving it out keeps what is set.
+        vol.Optional("ends"): vol.Any(None, str),
     }
 )
 @websocket_api.async_response
 async def handle_bindings_set(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Bind a user to a set of roles."""
+    """Bind a user to a set of roles, for good or until a date."""
+    store = _data(hass).store
+    ends: Any = msg.get("ends", UNDEFINED)
+    if isinstance(ends, str):
+        parsed = dt_util.parse_datetime(ends)
+        if parsed is None:
+            connection.send_error(
+                msg["id"], websocket_api.ERR_INVALID_FORMAT, "That is not a date"
+            )
+            return
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+        ends = dt_util.as_utc(parsed)
+        # An end in the past is a slip of the picker, and would lock the person
+        # out the moment it is saved. One already stored may stay as it is.
+        if ends <= dt_util.utcnow() and ends != store.access_ends.get(msg["user_id"]):
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_INVALID_FORMAT,
+                "The end of someone's access has to be in the future",
+            )
+            return
     try:
-        await _data(hass).store.async_set_binding(msg["user_id"], msg["role_ids"])
+        await store.async_set_binding(msg["user_id"], msg["role_ids"], ends)
     except KeyError as err:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, str(err))
         return
@@ -409,7 +444,8 @@ async def handle_explain(
                 [] if user.is_owner else data.evaluator.async_held_roles(user),
                 msg["entity_id"].lower(),
             ),
-            "assigned": bool(data.store.bindings.get(user.id)),
+            "assigned": bool(data.store.bindings.get(user.id))
+            or user.id in data.store.access_ends,
             # A recording outranks every rule, so without this the answer would
             # be wrong for as long as one runs.
             "recording": data.recorder.for_permissions(permissions) is not None,

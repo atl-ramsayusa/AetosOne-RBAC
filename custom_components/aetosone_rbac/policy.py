@@ -1412,18 +1412,22 @@ class Evaluator:
     def async_held_roles(self, user: Any) -> list[tuple[CompiledRole, str | None]]:
         """Return the roles a user is bound to, and why any is not in force.
 
-        "hours" or "location" for a role whose condition is not met right now,
+        "ended" when the user's access has run out, "hours" or "location" for a
+        role whose condition is not met right now,
         None for one that applies. `async_permissions` drops the first kind; an
         explanation has to name them, or "no access" has no visible cause.
         """
         now = dt_util.now()
         person = self._person_state_for(user)
+        ended = self._access_ended(user, now)
         held: list[tuple[CompiledRole, str | None]] = []
         for role_id in self._role_ids_for(user):
             if (role := self._compiled_role(role_id)) is None:
                 continue
             inactive = None
-            if not role.active_at(now):
+            if ended:
+                inactive = "ended"
+            elif not role.active_at(now):
                 inactive = "hours"
             elif not location_active(self._hass, role.location, person):
                 inactive = "location"
@@ -1435,11 +1439,21 @@ class Evaluator:
         """Return the roles a user is bound to.
 
         Unbound users fall back to their existing AetosOne group, so installing
-        the integration changes no behaviour until roles are assigned.
+        the integration changes no behaviour until roles are assigned. A user
+        whose access was given an end does not: with their role deleted they
+        would come out of it with more than the role ever gave them.
         """
-        return self._store.bindings.get(user.id) or [
-            ROLE_ADMIN if user.is_admin else ROLE_USER
-        ]
+        if role_ids := self._store.bindings.get(user.id):
+            return role_ids
+        if user.id in self._store.access_ends:
+            return []
+        return [ROLE_ADMIN if user.is_admin else ROLE_USER]
+
+    @callback
+    def _access_ended(self, user: Any, now: datetime) -> bool:
+        """Return True once the end set for a user's access has been reached."""
+        end = self._store.access_ends.get(user.id)
+        return end is not None and now >= end
 
     @callback
     def async_permissions(self, user: Any) -> Permissions:
@@ -1454,8 +1468,11 @@ class Evaluator:
         if user.is_owner or user.system_generated:
             return Permissions(pass_through=True)
 
-        role_ids = self._role_ids_for(user)
         now = dt_util.now()
+        # Asked on every request and every frame, like a schedule, so access
+        # stops on a connection that was opened before the end. It leaves no
+        # role in force, and no role in force is no access.
+        role_ids = [] if self._access_ended(user, now) else self._role_ids_for(user)
         candidates = [
             compiled
             for role_id in role_ids

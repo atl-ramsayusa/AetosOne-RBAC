@@ -37,7 +37,9 @@ AetosOne Core includes AetosOne RBAC, so there is nothing to install.
 1. Open **Settings > People** and choose the **RBAC** tab.
 2. Press **Turn on roles**. AetosOne moves and restarts once, and comes back on the same address.
 3. Under **Roles**, press **New role** and start from Guest, Child, Cleaner or sitter, Wall tablet or a blank one. Or clone a built-in role.
-4. Give it to someone under **Users**.
+4. Give it to someone under **Users**. For a guest, choose **Set when access ends**.
+
+When the end passes, the person can still sign in but sees and controls nothing, also on a page that was already open. It uses the clock of the home. They stay locked out until you change the end, even if you delete the role. Taking the role away yourself gives them back the access of their AetosOne group, so leave it on or delete the user.
 
 **What this role sees** shows, room by room, what the role can control, view or not see. Tap a room to change its access. The picture follows your edits, and the bar at the bottom says how many entities gain or lose access before you save.
 
