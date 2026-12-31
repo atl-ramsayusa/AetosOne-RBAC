@@ -2,9 +2,10 @@ name: Tests
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
+  # The Release workflow runs these same checks before it publishes.
+  workflow_call:
 
 permissions:
   contents: read
@@ -22,5 +23,25 @@ jobs:
           cache-dependency-path: requirements-test.txt
       - run: pip install -r requirements-test.txt ruff
       - run: ruff check . && ruff format --check .
+      # The panel has no build step, so a typo in it would only show in a browser.
+      - run: node --input-type=module --check < custom_components/aetosone_rbac/frontend/aetosone-rbac-panel.js
       - run: python testsupport/install_integration_requirements.py
       - run: python -m pytest -q -n auto
+
+  hassfest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  marketplace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+          # Topics are a setting of the repository, not something a commit can
+          # fix. Remove this once they are set: the default list requires them.
+          ignore: topics

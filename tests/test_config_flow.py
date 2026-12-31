@@ -172,7 +172,10 @@ async def test_no_manual_instruction_when_the_move_is_on_offer(
     """
     with patch.object(hass.http, "server_host", ["0.0.0.0"], create=True):
         step = await flow.async_step_user()
-    assert step["description_placeholders"] == {"warning": ""}
+    assert step["description_placeholders"] == {
+        "powered_by": "[www.aetostechlabs.com](https://www.aetostechlabs.com)",
+        "warning": "",
+    }
 
 
 async def test_the_manual_instruction_survives_where_it_is_the_only_route(

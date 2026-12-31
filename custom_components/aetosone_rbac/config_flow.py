@@ -34,6 +34,7 @@ from .const import (
     DEFAULT_UPSTREAM_PORT,
     DOMAIN,
     LOOPBACK_BIND_WARNING,
+    POWERED_BY,
 )
 from .util import async_upstream_is_loopback_only, is_loopback_bind
 
@@ -130,7 +131,10 @@ class RbacConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=_schema(user_input or self._suggested()),
             errors=errors,
-            description_placeholders={"warning": await self._async_warning()},
+            description_placeholders={
+                "powered_by": POWERED_BY,
+                "warning": await self._async_warning(),
+            },
         )
 
     async def async_step_system(

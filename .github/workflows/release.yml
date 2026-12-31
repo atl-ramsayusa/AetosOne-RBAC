@@ -1,0 +1,43 @@
+name: Release
+
+# Publishes only when someone starts it by hand. Merging never publishes.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, the same as in manifest.json
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  checks:
+    uses: ./.github/workflows/tests.yml
+
+  publish:
+    needs: checks
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version against manifest.json
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          actual=$(jq -r .version custom_components/aetosone_rbac/manifest.json)
+          if [ "$VERSION" != "$actual" ]; then
+            echo "::error::manifest.json says $actual, not $VERSION"
+            exit 1
+          fi
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "AetosOne RBAC $VERSION" --generate-notes
