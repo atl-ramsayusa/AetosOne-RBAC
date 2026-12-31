@@ -7,7 +7,7 @@ from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import const as ws_const
 from homeassistant.core import HomeAssistant, callback
 
-from . import record
+from . import preview, record
 from .const import (
     CONF_BIND_ADDRESS,
     CONF_MANAGE_HTTP,
@@ -25,6 +25,8 @@ from .const import (
     DOMAIN,
     LOOPBACK_BIND_WARNING,
 )
+from .policy import ROLE_SCHEMA
+from .starters import starters
 from .util import is_loopback_bind
 
 COMMANDS = (
@@ -41,6 +43,8 @@ COMMANDS = (
     "dashboards/refresh",
     "denials/recent",
     "simulate",
+    "preview",
+    "explain",
     "settings/get",
     "settings/set",
 )
@@ -77,6 +81,8 @@ def async_register(hass: HomeAssistant) -> None:
         handle_dashboards_refresh,
         handle_denials_recent,
         handle_simulate,
+        handle_preview,
+        handle_explain,
         handle_settings_get,
         handle_settings_set,
     ):
@@ -266,6 +272,7 @@ def handle_catalog(
             "commands": data.catalog.as_dict(),
             "capabilities": data.catalog.capabilities(),
             "apps": data.catalog.apps(),
+            "starters": starters(),
             "degraded": data.catalog.degraded,
             "domains": sorted(
                 {
@@ -332,6 +339,80 @@ async def handle_simulate(
             "tier": data.catalog.tier_for(msg["command"], msg["payload"]),
             "role_ids": [role.role_id for role in permissions.roles],
             "pass_through": permissions.pass_through,
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/preview",
+        vol.Required("role_id"): str,
+        # The unsaved edits, in the shape `roles/update` takes.
+        vol.Optional("changes", default=dict): dict,
+    }
+)
+@callback
+def handle_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return what a role sees, and what its unsaved edits would change.
+
+    Judged as if the role were in force: its hours and zones depend on the
+    moment and on who holds it, and are not part of the picture.
+    """
+    data = _data(hass)
+    stored = data.store.roles.get(msg["role_id"])
+    if stored is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown role")
+        return
+    try:
+        draft = ROLE_SCHEMA({**stored, **msg["changes"], "id": msg["role_id"]})
+        after = data.evaluator.compile_draft(draft)
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+        return
+    before = data.evaluator.compile_draft(stored)
+    connection.send_result(
+        msg["id"],
+        {
+            **preview.access_map(hass, after.check),
+            "changes": preview.changes(hass.states.async_entity_ids(), before, after),
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/explain",
+        vol.Required("user_id"): str,
+        vol.Required("entity_id"): str,
+    }
+)
+@websocket_api.async_response
+async def handle_explain(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Say what a person may do with an entity right now, and why."""
+    data = _data(hass)
+    user = await hass.auth.async_get_user(msg["user_id"])
+    if user is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown user")
+        return
+    permissions = data.evaluator.async_permissions(user)
+    connection.send_result(
+        msg["id"],
+        {
+            **preview.explain(
+                permissions,
+                [] if user.is_owner else data.evaluator.async_held_roles(user),
+                msg["entity_id"].lower(),
+            ),
+            "assigned": bool(data.store.bindings.get(user.id)),
+            # A recording outranks every rule, so without this the answer would
+            # be wrong for as long as one runs.
+            "recording": data.recorder.for_permissions(permissions) is not None,
         },
     )
 
