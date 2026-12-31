@@ -9,6 +9,9 @@ if TYPE_CHECKING:
 
 DOMAIN: Final = "aetosone_rbac"
 
+# A placeholder in the strings, because hassfest refuses an address in them.
+POWERED_BY: Final = "[www.aetostechlabs.com](https://www.aetostechlabs.com)"
+
 STORAGE_KEY: Final = "aetosone_rbac.roles"
 STORAGE_VERSION: Final = 1
 
