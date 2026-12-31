@@ -236,7 +236,7 @@ USER_MESSAGES = {
     REASON_RESOURCE: "You do not have permission to do that.",
     REASON_UNBOUNDED: "Your role does not allow that action.",
     REASON_DEGRADED: (
-        "AetosOne RBAC cannot check permissions right now, so this was "
+        "Aetos One RBAC cannot check permissions right now, so this was "
         "refused. Ask an administrator to check the logs."
     ),
 }

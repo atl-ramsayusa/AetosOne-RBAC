@@ -1,4 +1,4 @@
-"""AetosOne RBAC for AetosOne."""
+"""Aetos One RBAC for AetosOne."""
 
 import asyncio
 import logging
@@ -135,8 +135,21 @@ async def _async_serve_in_recovery_mode(hass: HomeAssistant) -> None:
             _LOGGER.exception("Could not serve AetosOne in recovery mode")
 
 
+@callback
+def _take_new_name(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Give an entry made under the old name the new one.
+
+    The title is stored with the entry, so a new one does not reach it by
+    itself. One the owner chose is left alone.
+    """
+    if entry.title == "AetosOne RBAC":
+        hass.config_entries.async_update_entry(entry, title="Aetos One RBAC")
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up the RBAC proxy and its admin panel."""
+    _take_new_name(hass, entry)
+
     # The options flow writes to `options`; reading only `data` meant a changed
     # port was accepted, redisplayed, and silently ignored.
     config = {**entry.data, **entry.options}
@@ -193,7 +206,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await _async_register_panel(hass)
     except Exception:
         _LOGGER.exception(
-            "Could not register the AetosOne RBAC panel; roles are still "
+            "Could not register the Aetos One RBAC panel; roles are still "
             "enforced but must be managed over the websocket API"
         )
 
@@ -553,7 +566,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
         frontend_url_path=PANEL_URL_PATH,
         webcomponent_name="aetosone-rbac-panel",
         module_url=f"{PAGE_URL}?v={integration.version}",
-        sidebar_title="AetosOne RBAC",
+        sidebar_title="Aetos One RBAC",
         sidebar_icon="mdi:shield-account",
         # Also reachable from Settings, through this integration's own card:
         # the frontend looks for a panel whose config_panel_domain matches an

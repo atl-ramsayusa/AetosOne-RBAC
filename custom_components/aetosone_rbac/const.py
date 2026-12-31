@@ -1,4 +1,4 @@
-"""Constants for the AetosOne RBAC integration."""
+"""Constants for the Aetos One RBAC integration."""
 
 from typing import TYPE_CHECKING, Final
 

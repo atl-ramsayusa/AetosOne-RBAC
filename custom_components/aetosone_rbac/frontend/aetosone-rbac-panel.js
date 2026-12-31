@@ -1,5 +1,5 @@
 /**
- * Admin panel for AetosOne RBAC.
+ * Admin panel for Aetos One RBAC.
  *
  * A plain custom element with no build step: Lit is not reliably importable
  * from a custom panel without bundling, and this is small enough not to need it.
@@ -1178,7 +1178,7 @@ class AetosoneRbacPanel extends HTMLElement {
     // tab it belongs to.
     const strip = this._managing
       ? `<div slot="subRow" class="tabs" role="tablist"
-          aria-label="AetosOne RBAC sections">${tabs}</div>`
+          aria-label="Aetos One RBAC sections">${tabs}</div>`
       : "";
     const page = this._managing
       ? `<div id="rbac-tabpanel" role="tabpanel"
@@ -1192,7 +1192,7 @@ class AetosoneRbacPanel extends HTMLElement {
     }
     return `
       <ha-top-app-bar-fixed>
-        <div slot="title">AetosOne RBAC</div>
+        <div slot="title">Aetos One RBAC</div>
         ${strip}
         <div class="wrap">${page}${footer}</div>
       </ha-top-app-bar-fixed>`;

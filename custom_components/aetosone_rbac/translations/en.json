@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "AetosOne RBAC",
+        "title": "Aetos One RBAC",
         "description": "This answers on the port your browsers already use and forwards to AetosOne, with each user's role applied on the way through.\n\nThe defaults suit most installations.\n\nPowered by {powered_by}\n\n{warning}",
         "data": {
           "proxy_port": "Proxy port",
@@ -32,7 +32,7 @@
       "port_conflict": "The proxy cannot listen on the same port as AetosOne."
     },
     "abort": {
-      "already_configured": "AetosOne RBAC is already set up.",
+      "already_configured": "Aetos One RBAC is already set up.",
       "cannot_manage": "This version of AetosOne can't be moved automatically.",
       "tls_terminated": "AetosOne is serving HTTPS itself, with its own certificate under Settings > System > Network. This proxy speaks plain HTTP on both sides, so it cannot sit in front of it: taking the HTTPS port would mean answering plaintext on it.\n\nTo use this, put a reverse proxy such as NGINX, Traefik or Caddy in front of AetosOne to hold the certificate, then clear SSL certificate and SSL key here. That arrangement is supported and needs no other change.\n\nIf TLS is already terminated somewhere else, nothing needs doing: this message only appears when AetosOne holds the certificate itself."
     }
@@ -43,7 +43,7 @@
     },
     "step": {
       "init": {
-        "title": "AetosOne RBAC",
+        "title": "Aetos One RBAC",
         "data": {
           "proxy_port": "Proxy port",
           "bind_address": "Bind address",
@@ -66,11 +66,11 @@
   "issues": {
     "remote_ui_bypasses_roles": {
       "title": "Cloud remote access bypasses roles",
-      "description": "Cloud remote access is on. Requests that arrive through the cloud relay are served by AetosOne's own server, not by the AetosOne RBAC proxy, so nobody coming in that way is held to a role. Turn remote access off in the cloud settings, or give only accounts that should have full access permission to sign in remotely."
+      "description": "Cloud remote access is on. Requests that arrive through the cloud relay are served by AetosOne's own server, not by the Aetos One RBAC proxy, so nobody coming in that way is held to a role. Turn remote access off in the cloud settings, or give only accounts that should have full access permission to sign in remotely."
     },
     "move_undone": {
       "title": "Roles are not enforced: the move was undone",
-      "description": "AetosOne went back to its previous port because AetosOne RBAC did not confirm the new one in time. No role is enforced until this is resolved. To try again, reload AetosOne RBAC under Settings > Devices & services. AetosOne restarts once. If it happens again, check the log for errors from AetosOne RBAC."
+      "description": "AetosOne went back to its previous port because Aetos One RBAC did not confirm the new one in time. No role is enforced until this is resolved. To try again, reload Aetos One RBAC under Settings > Devices & services. AetosOne restarts once. If it happens again, check the log for errors from Aetos One RBAC."
     }
   }
 }

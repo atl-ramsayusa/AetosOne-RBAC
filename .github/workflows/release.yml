@@ -40,4 +40,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "AetosOne RBAC $VERSION" --generate-notes
+        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Aetos One RBAC $VERSION" --generate-notes
