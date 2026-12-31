@@ -959,6 +959,22 @@ class CompiledRole:
             return False
         return self._granted_by_a_dashboard(entity_id, key)
 
+    def why(self, entity_id: str, key: str) -> str:
+        """Name the clause that decides `check`, for explaining a verdict.
+
+        The same clauses in the same order. Only ever shown to an administrator;
+        nothing is enforced from it.
+        """
+        if self.deny_fn(entity_id, key):
+            return "denied"
+        if self.allow_fn(entity_id, key):
+            return "allowed"
+        if self.cap_fn(entity_id, key):
+            return "capped"
+        if self._granted_by_a_dashboard(entity_id, key):
+            return "dashboard"
+        return "unnamed"
+
     def grants_past(self, section: str, entity_id: str) -> bool:
         """Return True if a grant rule in one section covers an entity.
 
@@ -1382,6 +1398,64 @@ class Evaluator:
         return compiled
 
     @callback
+    def compile_draft(self, role: dict[str, Any]) -> CompiledRole:
+        """Compile a role without storing or caching it.
+
+        For showing what an edit would do before it is saved. A draft never
+        reaches `async_permissions`, so it cannot decide a request.
+        """
+        return compile_role(
+            self._hass, role, self._perm_lookup, self._dashboard_entities
+        )
+
+    @callback
+    def async_held_roles(self, user: Any) -> list[tuple[CompiledRole, str | None]]:
+        """Return the roles a user is bound to, and why any is not in force.
+
+        "ended" when the user's access has run out, "hours" or "location" for a
+        role whose condition is not met right now,
+        None for one that applies. `async_permissions` drops the first kind; an
+        explanation has to name them, or "no access" has no visible cause.
+        """
+        now = dt_util.now()
+        person = self._person_state_for(user)
+        ended = self._access_ended(user, now)
+        held: list[tuple[CompiledRole, str | None]] = []
+        for role_id in self._role_ids_for(user):
+            if (role := self._compiled_role(role_id)) is None:
+                continue
+            inactive = None
+            if ended:
+                inactive = "ended"
+            elif not role.active_at(now):
+                inactive = "hours"
+            elif not location_active(self._hass, role.location, person):
+                inactive = "location"
+            held.append((role, inactive))
+        return held
+
+    @callback
+    def _role_ids_for(self, user: Any) -> list[str]:
+        """Return the roles a user is bound to.
+
+        Unbound users fall back to their existing AetosOne group, so installing
+        the integration changes no behaviour until roles are assigned. A user
+        whose access was given an end does not: with their role deleted they
+        would come out of it with more than the role ever gave them.
+        """
+        if role_ids := self._store.bindings.get(user.id):
+            return role_ids
+        if user.id in self._store.access_ends:
+            return []
+        return [ROLE_ADMIN if user.is_admin else ROLE_USER]
+
+    @callback
+    def _access_ended(self, user: Any, now: datetime) -> bool:
+        """Return True once the end set for a user's access has been reached."""
+        end = self._store.access_ends.get(user.id)
+        return end is not None and now >= end
+
+    @callback
     def async_permissions(self, user: Any) -> Permissions:
         """Return the effective permissions for a user.
 
@@ -1394,13 +1468,11 @@ class Evaluator:
         if user.is_owner or user.system_generated:
             return Permissions(pass_through=True)
 
-        role_ids = self._store.bindings.get(user.id)
-        if not role_ids:
-            # Unbound users fall back to their existing AetosOne group, so installing
-            # the integration changes no behaviour until roles are assigned.
-            role_ids = [ROLE_ADMIN if user.is_admin else ROLE_USER]
-
         now = dt_util.now()
+        # Asked on every request and every frame, like a schedule, so access
+        # stops on a connection that was opened before the end. It leaves no
+        # role in force, and no role in force is no access.
+        role_ids = [] if self._access_ended(user, now) else self._role_ids_for(user)
         candidates = [
             compiled
             for role_id in role_ids

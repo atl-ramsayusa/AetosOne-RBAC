@@ -6,8 +6,10 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api import const as ws_const
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.util import dt as dt_util
 
-from . import record
+from . import preview, record
 from .const import (
     CONF_BIND_ADDRESS,
     CONF_MANAGE_HTTP,
@@ -25,7 +27,11 @@ from .const import (
     DOMAIN,
     LOOPBACK_BIND_WARNING,
 )
+from .policy import ROLE_SCHEMA
+from .starters import starters
 from .util import is_loopback_bind
+
+ENDS_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 COMMANDS = (
     "roles/list",
@@ -41,6 +47,8 @@ COMMANDS = (
     "dashboards/refresh",
     "denials/recent",
     "simulate",
+    "preview",
+    "explain",
     "settings/get",
     "settings/set",
 )
@@ -77,6 +85,8 @@ def async_register(hass: HomeAssistant) -> None:
         handle_dashboards_refresh,
         handle_denials_recent,
         handle_simulate,
+        handle_preview,
+        handle_explain,
         handle_settings_get,
         handle_settings_set,
     ):
@@ -180,6 +190,7 @@ async def handle_bindings_list(
 ) -> None:
     """Return every user alongside the roles bound to them."""
     store = _data(hass).store
+    now = dt_util.utcnow()
     users = await hass.auth.async_get_users()
     connection.send_result(
         msg["id"],
@@ -191,6 +202,12 @@ async def handle_bindings_list(
                 "is_admin": user.is_admin,
                 "system_generated": user.system_generated,
                 "role_ids": store.bindings.get(user.id, []),
+                # On the home's own clock, like the hours of a role, and in the
+                # shape a date and time picker takes.
+                "ends": dt_util.as_local(end).strftime(ENDS_FORMAT)
+                if (end := store.access_ends.get(user.id)) is not None and end.year > 1
+                else None,
+                "ended": end is not None and now >= end,
             }
             for user in users
             if not user.system_generated
@@ -204,15 +221,39 @@ async def handle_bindings_list(
         vol.Required("type"): f"{DOMAIN}/bindings/set",
         vol.Required("user_id"): str,
         vol.Required("role_ids"): [str],
+        # When their access ends, on the home's own clock. None is never, and
+        # leaving it out keeps what is set.
+        vol.Optional("ends"): vol.Any(None, str),
     }
 )
 @websocket_api.async_response
 async def handle_bindings_set(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Bind a user to a set of roles."""
+    """Bind a user to a set of roles, for good or until a date."""
+    store = _data(hass).store
+    ends: Any = msg.get("ends", UNDEFINED)
+    if isinstance(ends, str):
+        parsed = dt_util.parse_datetime(ends)
+        if parsed is None:
+            connection.send_error(
+                msg["id"], websocket_api.ERR_INVALID_FORMAT, "That is not a date"
+            )
+            return
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+        ends = dt_util.as_utc(parsed)
+        # An end in the past is a slip of the picker, and would lock the person
+        # out the moment it is saved. One already stored may stay as it is.
+        if ends <= dt_util.utcnow() and ends != store.access_ends.get(msg["user_id"]):
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_INVALID_FORMAT,
+                "The end of someone's access has to be in the future",
+            )
+            return
     try:
-        await _data(hass).store.async_set_binding(msg["user_id"], msg["role_ids"])
+        await store.async_set_binding(msg["user_id"], msg["role_ids"], ends)
     except KeyError as err:
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, str(err))
         return
@@ -266,6 +307,7 @@ def handle_catalog(
             "commands": data.catalog.as_dict(),
             "capabilities": data.catalog.capabilities(),
             "apps": data.catalog.apps(),
+            "starters": starters(),
             "degraded": data.catalog.degraded,
             "domains": sorted(
                 {
@@ -332,6 +374,81 @@ async def handle_simulate(
             "tier": data.catalog.tier_for(msg["command"], msg["payload"]),
             "role_ids": [role.role_id for role in permissions.roles],
             "pass_through": permissions.pass_through,
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/preview",
+        vol.Required("role_id"): str,
+        # The unsaved edits, in the shape `roles/update` takes.
+        vol.Optional("changes", default=dict): dict,
+    }
+)
+@callback
+def handle_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return what a role sees, and what its unsaved edits would change.
+
+    Judged as if the role were in force: its hours and zones depend on the
+    moment and on who holds it, and are not part of the picture.
+    """
+    data = _data(hass)
+    stored = data.store.roles.get(msg["role_id"])
+    if stored is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown role")
+        return
+    try:
+        draft = ROLE_SCHEMA({**stored, **msg["changes"], "id": msg["role_id"]})
+        after = data.evaluator.compile_draft(draft)
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+        return
+    before = data.evaluator.compile_draft(stored)
+    connection.send_result(
+        msg["id"],
+        {
+            **preview.access_map(hass, after.check),
+            "changes": preview.changes(hass.states.async_entity_ids(), before, after),
+        },
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/explain",
+        vol.Required("user_id"): str,
+        vol.Required("entity_id"): str,
+    }
+)
+@websocket_api.async_response
+async def handle_explain(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Say what a person may do with an entity right now, and why."""
+    data = _data(hass)
+    user = await hass.auth.async_get_user(msg["user_id"])
+    if user is None:
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown user")
+        return
+    permissions = data.evaluator.async_permissions(user)
+    connection.send_result(
+        msg["id"],
+        {
+            **preview.explain(
+                permissions,
+                [] if user.is_owner else data.evaluator.async_held_roles(user),
+                msg["entity_id"].lower(),
+            ),
+            "assigned": bool(data.store.bindings.get(user.id))
+            or user.id in data.store.access_ends,
+            # A recording outranks every rule, so without this the answer would
+            # be wrong for as long as one runs.
+            "recording": data.recorder.for_permissions(permissions) is not None,
         },
     )
 

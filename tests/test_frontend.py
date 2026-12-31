@@ -9,6 +9,8 @@ reach a browser looking fine and render a blank page.
 import pathlib
 import re
 
+from custom_components.aetosone_rbac.const import POWERED_BY
+
 _INTEGRATION = (
     pathlib.Path(__file__).parent.parent / "custom_components" / "aetosone_rbac"
 )
@@ -336,3 +338,62 @@ def test_the_panel_uses_no_element_core_has_removed() -> None:
     source = PANEL.read_text()
     assert "<ha-formfield" not in source
     assert 'class="check-label"' in source
+
+
+def test_a_render_does_not_take_an_edited_role_for_the_stored_one() -> None:
+    """The baseline is set when a role is loaded, not each time it is drawn.
+
+    A notice or a finished recording redraws the page. Taking the baseline again
+    then made an unsaved edit read as saved, and nothing asked before losing it.
+    """
+    source = PANEL.read_text()
+    mount = source[
+        source.index("  _mountEditor() {") : source.index("  _serializeDraft")
+    ]
+    assert "this._baseline == null" in mount
+    load = source[source.index("  _loadDraft() {") :][:400]
+    assert "this._baseline = null" in load
+
+
+def test_a_clone_keeps_every_condition_of_the_original() -> None:
+    """A section left out of the copy is a restriction the copy does not have.
+
+    `location` was: cloning a role that only holds at home gave one that holds
+    everywhere.
+    """
+    source = PANEL.read_text()
+    clone = source[source.index("  _cloneRole() {") :]
+    clone = clone[: clone.index("\n  }\n")]
+    for section in (
+        "allow",
+        "deny",
+        "tiers",
+        "capabilities",
+        "apps",
+        "attributes",
+        "choices",
+        "schedule",
+        "location",
+    ):
+        assert f"{section}: source.{section}" in clone, section
+
+
+def test_every_folded_section_says_what_it_is_for() -> None:
+    """The header line comes from a table, so a new section can miss its row."""
+    source = PANEL.read_text()
+    sections = set(re.findall(r'data-section="(\w+)"', source))
+    sections |= set(re.findall(r'\{\s*\n\s*id: "(\w+)",\s*\n\s*draft:', source))
+    table = source[source.index("const BLURBS = {") :]
+    table = table[: table.index("};")]
+    assert sections == set(re.findall(r"^  (\w+):", table, re.MULTILINE))
+
+
+def test_the_credit_line_matches_the_setup_dialog() -> None:
+    """The same credit is written twice, once in Python and once in the panel."""
+    name, url = re.fullmatch(r"\[(.+)\]\((.+)\)", POWERED_BY).groups()
+    source = PANEL.read_text()
+    footer = source[source.index('<footer class="powered">') :]
+    footer = footer[: footer.index("</footer>")]
+    assert f'href="{url}"' in footer
+    assert f">{name}</a>" in footer
+    assert source.count("${page}${footer}") == 2, "on its own page and under People"

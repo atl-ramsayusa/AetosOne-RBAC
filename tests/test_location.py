@@ -130,6 +130,7 @@ class _Store:
     def __init__(self, roles: dict, bindings: dict) -> None:
         self.roles = roles
         self.bindings = bindings
+        self.access_ends = {}
         self.global_deny: dict = {}
 
 

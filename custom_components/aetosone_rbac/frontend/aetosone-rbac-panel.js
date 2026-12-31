@@ -78,7 +78,43 @@ const basePath = () =>
 // page asks again.
 const STATUS_POLL_MS = 3000;
 const SWITCH_LIMIT_MS = 15 * 60 * 1000;
-const TABS = ["roles", "users", "denials", "settings"];
+const TABS = ["overview", "roles", "users", "denials", "settings"];
+
+// Edits arrive faster than anyone reads them, so the picture of what a role
+// sees waits for a pause before it is asked for again.
+const PREVIEW_DELAY_MS = 350;
+const AREAS_SHOWN = 9;
+const DAY_S = 24 * 60 * 60;
+
+// One short line for each folded section. The full explanation is inside it.
+const BLURBS = {
+  entities: "Where every device starts, and the exceptions to that.",
+  apps: "The screens and add-ons in their sidebar.",
+  dashboards: "Which dashboards open, and what comes with them.",
+  details: "Hide single values, such as a location or a door code.",
+  choices: "Limit what they may pick from a drop-down.",
+  history: "Show the trend of something they can't see live.",
+  logbook: "Show the events of something they can't see live.",
+  admin: "Jobs such as automations, users and backups.",
+  hours: "Days and times. Outside them the role gives no access.",
+  location: "Only while the person is at a place, or away from it.",
+};
+
+// How long to give someone, besides a date of one's own.
+const ENDS_IN = [
+  { days: 0, label: "No end" },
+  { days: 1, label: "1 day" },
+  { days: 3, label: "3 days" },
+  { days: 7, label: "1 week" },
+];
+
+// What tapping a room offers. The empty value removes the room's exception.
+const AREA_ACCESS = [
+  { value: "", label: "Same as role" },
+  { value: "none", label: "Hidden" },
+  { value: "read", label: "View" },
+  { value: "control", label: "Control" },
+];
 
 const DAYS = [
   { value: "mon", label: "Mon" },
@@ -136,6 +172,9 @@ const STYLES = `
        font-weight: var(--ha-font-weight-medium, 500); }
   .hint { color: var(--secondary-text-color); font-size: var(--ha-font-size-s, .85rem);
           margin: 0 0 12px; line-height: 1.45; }
+  .powered { margin-top: 24px; text-align: center; color: var(--secondary-text-color);
+             font-size: var(--ha-font-size-s, .85rem); }
+  .powered a { color: var(--primary-color); display: inline-block; padding: 8px 0; }
   .field { display: block; margin: 12px 0; }
   ha-input, ha-select, ha-selector { display: block; width: 100%; }
   .tabs { display: flex; gap: 4px; padding: 0 8px; overflow-x: auto; }
@@ -249,14 +288,19 @@ const STYLES = `
   .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
   .modal-actions ha-button.destructive { --mdc-theme-primary: var(--error-color, #db4437); }
   ul.roles { list-style: none; margin: 0; padding: 0; }
-  ul.roles li {
-    padding: 12px; border-radius: var(--ha-border-radius-md, 8px); cursor: pointer;
+  ul.roles button {
+    width: 100%; min-height: 52px; padding: 8px 12px; border: 0; cursor: pointer;
+    font: inherit; text-align: start; color: inherit; background: none;
+    border-radius: var(--ha-border-radius-md, 8px);
     display: flex; justify-content: space-between; align-items: center; gap: 8px;
   }
-  ul.roles li:hover { background: var(--secondary-background-color); }
-  ul.roles li[aria-selected="true"] {
+  ul.roles button:hover { background: var(--secondary-background-color); }
+  ul.roles button[aria-current="true"] {
     background: var(--primary-color); color: var(--text-primary-color, #fff);
   }
+  ul.roles .meta { display: block; font-size: var(--ha-font-size-s, .85rem); opacity: .8; }
+  button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  ul.roles button[aria-current="true"]:focus-visible { outline-color: var(--primary-text-color); }
   .badge { font-size: var(--ha-font-size-xs, .68rem); opacity: .8;
            border: 1px solid currentColor; border-radius: 10px;
            padding: 1px 6px; white-space: nowrap; }
@@ -351,11 +395,127 @@ const STYLES = `
   .sec-state { font-weight: 400; color: var(--secondary-text-color); }
   /* The gap this whole arrangement exists for, and a measure short enough that
      prose stays readable on a monitor that has room for far more. */
-  .sec-blurb { margin: 6px 0 0; max-width: 88ch;
+  .sec-blurb { margin: 6px 0 0; max-width: 88ch; font-weight: 400;
                color: var(--secondary-text-color);
                font-size: var(--ha-font-size-s, .85rem); line-height: 1.45; }
   .actions.expand-all { margin: 20px 0 4px; justify-content: flex-end; }
   ha-expansion-panel .card-content { padding: 4px 0 12px; }
+  .title-row { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+  .title-row > div:first-child { flex: 1; min-width: 200px; }
+
+  /* How much a role reaches, as one bar: control, view, hidden. The counts are
+     always written beside it, so the colours are never the only carrier. */
+  .bar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden;
+         background: var(--divider-color); }
+  .bar i { display: block; min-width: 3px; transition: flex-grow .25s ease-out; }
+  .bar .control, .key .control { background: var(--success-color, #43a047); }
+  .bar .read, .key .read { background: var(--info-color, #039be5); }
+  .bar .none { background: transparent; }
+  .key .none { background: var(--divider-color); }
+  .key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 0;
+         font-size: var(--ha-font-size-s, .85rem); }
+  .key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+           margin-inline-end: 6px; }
+  .map { margin: 4px 0 20px; padding: 16px; border: 1px solid var(--divider-color);
+         border-radius: var(--ha-card-border-radius, 12px); min-height: 72px; }
+  .map h3 { margin: 0 0 12px; }
+  .rooms { display: grid; gap: 8px; margin-top: 16px;
+           grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+  .room { font: inherit; color: inherit; text-align: start; background: none;
+          padding: 10px 12px; min-height: 64px; min-width: 0;
+          display: flex; flex-direction: column;
+          border: 1px solid var(--divider-color);
+          border-radius: var(--ha-border-radius-md, 8px); }
+  button.room { cursor: pointer; }
+  button.room:hover { background: var(--secondary-background-color); }
+  .room[aria-expanded="true"] { border-color: var(--primary-color); }
+  .room .bar { flex: 0 0 6px; margin: 8px 0 6px; }
+  .room .name { display: block; overflow: hidden; text-overflow: ellipsis;
+                white-space: nowrap; font-weight: var(--ha-font-weight-medium, 500); }
+  .room .meta { font-size: var(--ha-font-size-s, .85rem); color: var(--secondary-text-color); }
+  .room-access { grid-column: 1 / -1; padding: 12px; background: var(--secondary-background-color);
+                 border-radius: var(--ha-border-radius-md, 8px); }
+  .room-access .hint { margin: 0 0 8px; }
+  .link { font: inherit; background: none; border: 0; padding: 8px 0; cursor: pointer;
+          color: var(--primary-color); text-align: start; }
+  .link:hover { text-decoration: underline; }
+  .changes { margin-top: 12px; font-size: var(--ha-font-size-s, .85rem); }
+  .changes summary { cursor: pointer; padding: 4px 0; }
+  .changes ul { margin: 4px 0 0; padding-inline-start: 20px; line-height: 1.6;
+                max-height: 220px; overflow-y: auto; }
+
+  /* Saving stays in reach however long the form is. */
+  .savebar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap;
+             align-items: center; gap: 8px; margin: 20px -16px -16px; padding: 12px 16px;
+             background: var(--card-background-color, #fff);
+             border-top: 1px solid var(--divider-color);
+             border-radius: 0 0 var(--ha-card-border-radius, 12px) var(--ha-card-border-radius, 12px); }
+  .savebar .state { flex: 1; min-width: 160px; color: var(--secondary-text-color);
+                    font-size: var(--ha-font-size-s, .85rem); }
+  .savebar.dirty { border-top: 2px solid var(--primary-color); }
+  .savebar.dirty .state { color: var(--primary-text-color); }
+  [hidden] { display: none !important; }
+
+  .tiles { display: grid; gap: 16px; margin-bottom: 16px;
+           grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  .tile { font: inherit; color: inherit; text-align: start; cursor: pointer; padding: 16px;
+          background: var(--ha-card-background, var(--card-background-color, #fff));
+          border: 1px solid var(--ha-card-border-color, var(--divider-color));
+          border-radius: var(--ha-card-border-radius, 12px); }
+  .tile:hover { background: var(--secondary-background-color); }
+  .tile strong { display: block; font-size: 1.75rem; line-height: 1.2;
+                 font-weight: var(--ha-font-weight-normal, 400); font-variant-numeric: tabular-nums; }
+  #checker { align-items: end; }
+  .todo { list-style: none; margin: 0; padding: 0; }
+  .todo li { display: flex; align-items: center; gap: 12px; padding: 12px 0; flex-wrap: wrap;
+             border-bottom: 1px solid var(--divider-color); }
+  .todo li:last-child { border-bottom: 0; padding-bottom: 0; }
+  .todo span { flex: 1; min-width: 200px; }
+  .verdict { margin-top: 16px; padding: 12px 16px; border-inline-start: 4px solid var(--divider-color);
+             background: var(--secondary-background-color);
+             border-radius: var(--ha-border-radius-sm, 4px); }
+  .verdict.deny { border-inline-start-color: var(--error-color, #db4437); }
+  .verdict.read { border-inline-start-color: var(--info-color, #039be5); }
+  .verdict.control { border-inline-start-color: var(--success-color, #43a047); }
+  .verdict p { margin: 0; }
+  .verdict ul { margin: 8px 0 0; padding-inline-start: 20px; line-height: 1.6; }
+
+  .person { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 8px 12px;
+            align-items: center; padding: 16px 0; border-bottom: 1px solid var(--divider-color); }
+  .person:last-child { border-bottom: 0; }
+  .person .initial { width: 40px; height: 40px; border-radius: 50%; display: grid;
+                     place-items: center; background: var(--secondary-background-color);
+                     font-weight: var(--ha-font-weight-medium, 500); }
+  .person .who .hint { margin: 2px 0 0; }
+  .person .chips { grid-column: 2 / -1; }
+  .person .ends { grid-column: 2 / -1; }
+  .person .ends .chips { margin: 8px 0 12px; }
+  .chip { min-height: 36px; }
+  .chip:disabled { cursor: default; opacity: .6; }
+  @media (pointer: coarse) { .chip { min-height: 44px; padding: 5px 16px; } }
+
+  .modal.wide { max-width: 640px; max-height: calc(100vh - 32px); overflow-y: auto; }
+  .starters { display: grid; gap: 8px; margin-top: 16px;
+              grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .starter { font: inherit; color: inherit; text-align: start; background: none; cursor: pointer;
+             display: flex; gap: 12px; padding: 12px; border: 1px solid var(--divider-color);
+             border-radius: var(--ha-border-radius-md, 8px); }
+  .starter:hover { background: var(--secondary-background-color); }
+  .starter ha-icon { color: var(--primary-color); flex: 0 0 24px; }
+  .starter .hint { display: block; margin: 2px 0 0; }
+
+  /* A five-column table does not fit a phone, so each row becomes a block that
+     names its own cells. */
+  @media (max-width: 700px) {
+    table.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden;
+                        clip-path: inset(50%); }
+    table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; }
+    table.stack tr { padding: 8px 0; border-bottom: 1px solid var(--divider-color); }
+    table.stack td { border: 0; padding: 4px 0; }
+    table.stack td[data-label]::before { content: attr(data-label) ": ";
+                                         color: var(--secondary-text-color); }
+  }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
 `;
 
 /** Read the open tab and role back out of the address bar. */
@@ -364,7 +524,7 @@ function readUrl() {
     .slice(basePath().length)
     .split("/")
     .filter(Boolean);
-  const tab = TABS.includes(parts[0]) ? parts[0] : "roles";
+  const tab = TABS.includes(parts[0]) ? parts[0] : "overview";
   return {
     tab,
     role: tab === "roles" && parts[1] ? decodeURIComponent(parts[1]) : null,
@@ -393,6 +553,16 @@ function timeAgo(ts) {
   const days = Math.round(hours / 24);
   if (days < 7) return `${days} d ago`;
   return new Date(ts * 1000).toLocaleDateString();
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Counts of control, read and none as one bar. The words go beside it. */
+function accessBar(counts) {
+  return `<div class="bar" aria-hidden="true">${["control", "read", "none"]
+    .filter((level) => counts[level])
+    .map((level) => `<i class="${level}" style="flex: ${Number(counts[level])} 1 0"></i>`)
+    .join("")}</div>`;
 }
 
 /** Turn a stored permission value into one of none/read/control. */
@@ -589,6 +759,18 @@ class AetosoneRbacPanel extends HTMLElement {
       control.checked = !control.checked;
       control.dispatchEvent(new Event("change"));
     });
+    // Links between the tabs. Delegated for the same reason, and because the
+    // denials and the access check redraw their own part.
+    this.shadowRoot.addEventListener("click", (event) => {
+      const link =
+        event.target.closest &&
+        event.target.closest("[data-go], [data-open-role], [data-check-user]");
+      if (!link) return;
+      const { go, openRole, openSection, checkUser, checkEntity } = link.dataset;
+      if (go) this._selectTab(go);
+      else if (openRole) this._openRole(openRole, openSection);
+      else this._openChecker(checkUser, checkEntity);
+    });
     const opened = readUrl();
     this._tab = opened.tab;
     this._urlRole = opened.role;
@@ -631,6 +813,23 @@ class AetosoneRbacPanel extends HTMLElement {
     // Set between pressing on or off and AetosOne having restarted.
     this._switching = null;
     this._statusTimer = null;
+    // What the selected role sees, as the server judges the current draft.
+    this._preview = null;
+    this._previewTimer = null;
+    // Answers can overtake each other; only the newest question counts.
+    this._previewAsked = 0;
+    this._allAreas = false;
+    this._openArea = null;
+    this._changesOpen = false;
+    // Role choices on the Users tab that are not saved yet, by user id.
+    this._bindDraft = {};
+    // When someone's access ends, not saved yet. Null is "no end".
+    this._endDraft = {};
+    this._openEnd = null;
+    this._userFilter = "";
+    // The access check: who, what, and the last answer.
+    this._check = { user: "", entity: "", result: null, error: "" };
+    this._checkAsked = 0;
     // Fixed at the start: by the time an answer arrives the person may have gone
     // to another page, whose address is not ours to read.
     this._base = basePath();
@@ -773,6 +972,7 @@ class AetosoneRbacPanel extends HTMLElement {
     if (this._recordTimer) clearInterval(this._recordTimer);
     this._recordTimer = null;
     clearTimeout(this._statusTimer);
+    clearTimeout(this._previewTimer);
   }
 
   /**
@@ -820,7 +1020,10 @@ class AetosoneRbacPanel extends HTMLElement {
       this._urlRole = null;
       if (!this._selected && roles.length) this._selected = roles[0].id;
       this._syncUrl(true);
-      if (!keepDraft) this._loadDraft();
+      if (!keepDraft) {
+        this._loadDraft();
+        this._dropBindings();
+      }
     } catch (err) {
       this._notice = { kind: "error", text: err.message || String(err) };
     }
@@ -835,12 +1038,17 @@ class AetosoneRbacPanel extends HTMLElement {
 
   /** Fetch whatever the current tab needs and is not already loaded with. */
   _loadForTab() {
-    if (this._tab === "denials") this._loadDenials();
+    // The overview counts them.
+    if (this._tab === "denials" || this._tab === "overview") this._loadDenials();
     else if (this._tab === "settings") this._loadSettings();
   }
 
   _loadDraft() {
     const role = this._roles.find((r) => r.id === this._selected);
+    this._baseline = null;
+    this._preview = null;
+    this._openArea = null;
+    this._changesOpen = false;
     this._draft = role
       ? {
           ...role,
@@ -885,19 +1093,22 @@ class AetosoneRbacPanel extends HTMLElement {
     if (bar) bar.narrow = this._narrow;
     if (this._managing) {
       if (this._tab === "roles") this._mountEditor();
+      else if (this._tab === "overview") this._mountChecker();
       else if (this._tab === "settings") this._mountSettings();
     }
     this._wire();
     this._syncRecordPoll();
     // A render replaces the whole shadow root, so an open confirmation has to be
     // put back or it vanishes mid-question and its promise never settles.
-    if (this._modal) this.shadowRoot.appendChild(this._modal);
+    if (this._modal) this._attachModal();
     // Focus a tab only once the render that rebuilt it has happened; see
     // `_selectTab`.
     if (this._focusTab) {
       const button = this.shadowRoot.getElementById(`tab-${this._focusTab}`);
       this._focusTab = null;
-      if (button) button.focus();
+      // The strip sits in a slot of the app bar, which a new bar has not drawn
+      // yet, and what is not drawn cannot take focus.
+      if (button) requestAnimationFrame(() => button.focus());
     }
   }
 
@@ -926,6 +1137,7 @@ class AetosoneRbacPanel extends HTMLElement {
     // keys move between them, wired in `_wire`. Without this a screen reader
     // reads four unrelated buttons and Tab stops on every one of them.
     const tabs = [
+      ["overview", "Overview"],
       ["roles", "Roles"],
       ["users", "Users"],
       ["denials", "Denials"],
@@ -951,6 +1163,7 @@ class AetosoneRbacPanel extends HTMLElement {
         <p class="hint">Loading&hellip;</p>
       </div>`;
     } else if (!this._managing) body = this._setupView();
+    else if (this._tab === "overview") body = this._overviewView();
     else if (this._tab === "roles") body = this._rolesView();
     else if (this._tab === "users") body = this._usersView();
     else if (this._tab === "settings") body = this._settingsView();
@@ -971,14 +1184,17 @@ class AetosoneRbacPanel extends HTMLElement {
       ? `<div id="rbac-tabpanel" role="tabpanel"
           tabindex="0" aria-labelledby="tab-${this._tab}">${banners}${body}</div>`
       : `${banners}${body}`;
+    const footer = `<footer class="powered">Powered by
+      <a href="https://www.aetostechlabs.com" target="_blank"
+        rel="noopener noreferrer">www.aetostechlabs.com</a></footer>`;
     if (this._embedded) {
-      return `<div class="wrap embedded">${strip}${page}</div>`;
+      return `<div class="wrap embedded">${strip}${page}${footer}</div>`;
     }
     return `
       <ha-top-app-bar-fixed>
         <div slot="title">AetosOne RBAC</div>
         ${strip}
-        <div class="wrap">${page}</div>
+        <div class="wrap">${page}${footer}</div>
       </ha-top-app-bar-fixed>`;
   }
 
@@ -1015,14 +1231,272 @@ class AetosoneRbacPanel extends HTMLElement {
     </div></ha-card>`;
   }
 
+  /** Where things stand, and what is worth doing about it. */
+  _overviewView() {
+    const people = this._bindings.filter((user) => !user.is_owner);
+    const assigned = people.filter((user) => user.role_ids.length);
+    const custom = this._roles.filter((role) => !role.system_generated);
+    const since = Date.now() / 1000 - DAY_S;
+    const recent = this._denials.filter((d) => d.ts >= since);
+    const blocked = recent.reduce((sum, d) => sum + (d.count || 1), 0);
+    // The log is short. When all of it is from today there may have been more.
+    const more = recent.length >= 100 ? "+" : "";
+    const tile = (tab, value, label) =>
+      `<button class="tile" data-go="${tab}"><strong>${esc(value)}</strong>${esc(label)}</button>`;
+
+    const todo = [];
+    const add = (text, action, attributes) =>
+      todo.push(`<li><span>${esc(text)}</span>
+        <ha-button appearance="plain" ${attributes}>${esc(action)}</ha-button></li>`);
+    for (const id of Object.keys(this._recording)) {
+      const role = this._roles.find((r) => r.id === id);
+      add(
+        `${role ? role.name : id} is being recorded. Everyone who has it has full access until you stop.`,
+        "Open role",
+        `data-open-role="${esc(id)}"`
+      );
+    }
+    for (const user of people.filter((u) => u.ended)) {
+      add(
+        `Access for ${user.name || user.user_id} has ended. They can still sign in, but see nothing.`,
+        "Open Users",
+        'data-go="users"'
+      );
+    }
+    const without = people.filter((u) => !u.role_ids.length && !u.ended && !u.ends).length;
+    if (without) {
+      add(
+        `${without === 1 ? "1 person has" : `${without} people have`} no role, so nothing limits them beyond their AetosOne group.`,
+        "Choose roles",
+        'data-go="users"'
+      );
+    }
+    const idle = custom.filter(
+      (role) => !this._bindings.some((user) => user.role_ids.includes(role.id))
+    );
+    if (idle.length) {
+      add(
+        `Nobody has ${idle.length === 1 ? `the role ${idle[0].name}` : `${idle.length} of your roles`}.`,
+        idle.length === 1 ? "Open role" : "See roles",
+        idle.length === 1 ? `data-open-role="${esc(idle[0].id)}"` : 'data-go="roles"'
+      );
+    }
+    const often = this._oftenBlocked(recent);
+    if (often) {
+      add(
+        `${often.name} was blocked from ${this._entityName(often.entity)} ${often.count} times in 24 hours.`,
+        "See why",
+        `data-check-user="${esc(often.user)}" data-check-entity="${esc(often.entity)}"`
+      );
+    }
+
+    return `
+      <div class="tiles">
+        ${tile("users", `${assigned.length} of ${people.length}`, "people have a role")}
+        ${tile("roles", custom.length, custom.length === 1 ? "role of your own" : "roles of your own")}
+        ${tile("denials", `${blocked}${more}`, "requests blocked in 24 hours")}
+      </div>
+      <ha-card><div class="card-content">
+        <h2>Check someone's access</h2>
+        <p class="hint">Pick a person and a device to see what they can do with it
+          right now, and which role decides that.</p>
+        <div class="grid2" id="checker"></div>
+        <div id="check-result" aria-live="polite"></div>
+      </div></ha-card>
+      <ha-card><div class="card-content">
+        <h2>Worth a look</h2>
+        ${
+          todo.length
+            ? `<ul class="todo">${todo.join("")}</ul>`
+            : '<p class="hint" style="margin:0">Nothing needs your attention.</p>'
+        }
+      </div></ha-card>`;
+  }
+
+  /** The person and entity refused most, if it is often enough to mention. */
+  _oftenBlocked(denials) {
+    const seen = {};
+    for (const d of denials) {
+      const entity = (d.resources || [])[0];
+      if (!entity || !this._bindings.some((user) => user.user_id === d.user_id)) continue;
+      const row = (seen[`${d.user_id} ${entity}`] ||= {
+        user: d.user_id,
+        name: d.user_name || d.user_id,
+        entity,
+        count: 0,
+      });
+      row.count += d.count || 1;
+    }
+    const most = Object.values(seen).sort((a, b) => b.count - a.count)[0];
+    return most && most.count >= 3 ? most : null;
+  }
+
+  _entityName(entityId) {
+    const state = ((this._hass || {}).states || {})[entityId];
+    return (state && state.attributes.friendly_name) || entityId;
+  }
+
+  _mountChecker() {
+    const host = this.shadowRoot.getElementById("checker");
+    if (!host) return;
+    const who = this._select(
+      this._bindings.map((user) => ({
+        value: user.user_id,
+        label: user.name || user.user_id,
+      })),
+      this._check.user,
+      false,
+      "Person",
+      (value) => {
+        this._check.user = value;
+        this._runCheck();
+      }
+    );
+    const what = document.createElement("ha-selector");
+    what.hass = this._hass;
+    what.selector = { entity: {} };
+    what.label = "Device or entity";
+    what.required = false;
+    what.value = this._check.entity || undefined;
+    what.addEventListener("value-changed", (event) => {
+      event.stopPropagation();
+      this._check.entity = event.detail.value || "";
+      what.value = this._check.entity || undefined;
+      this._runCheck();
+    });
+    host.append(who, what);
+    this._showCheck();
+  }
+
+  async _runCheck() {
+    const check = this._check;
+    const asked = ++this._checkAsked;
+    check.result = null;
+    check.error = "";
+    if (check.user && check.entity) {
+      try {
+        const result = await this._call("explain", {
+          user_id: check.user,
+          entity_id: check.entity,
+        });
+        if (asked !== this._checkAsked) return;
+        check.result = result;
+      } catch (err) {
+        if (asked !== this._checkAsked) return;
+        check.error = err.message || String(err);
+      }
+    }
+    this._showCheck();
+  }
+
+  _showCheck() {
+    const host = this.shadowRoot.getElementById("check-result");
+    if (!host) return;
+    const { user, entity, result, error } = this._check;
+    if (error) {
+      host.innerHTML = `<ha-alert alert-type="error">${esc(error)}</ha-alert>`;
+      return;
+    }
+    if (!result) {
+      host.innerHTML = "";
+      return;
+    }
+    const person = this._bindings.find((u) => u.user_id === user) || {};
+    const name = person.name || user;
+    const thing = this._entityName(entity);
+    const level = result.recording ? "control" : result.level;
+    const headline = {
+      control: `${name} can see and control ${thing}.`,
+      read: `${name} can see ${thing}, but not control it.`,
+      none: `${name} can't see ${thing}.`,
+    }[level];
+
+    const lines = [];
+    if (result.pass_through) lines.push("The owner always has full access.");
+    if (result.recording) {
+      lines.push("One of their roles is being recorded, so nothing is blocked until that stops.");
+    }
+    if (result.denied_for_person) lines.push("It is blocked for this person, whatever their roles say.");
+    if (!result.pass_through && !result.assigned) {
+      lines.push("They have no role, so the one that matches their AetosOne group counts.");
+    }
+    if (!result.pass_through && !result.roles.length) {
+      lines.push("Their role was deleted, so they have no access.");
+    } else if (person.ends && !person.ended) {
+      lines.push(`Their access ends ${this._endWords(person.ends)}.`);
+    }
+    if (result.options && level === "control") {
+      lines.push(`They may only choose: ${result.options.join(", ")}.`);
+    }
+    const roles = result.roles
+      .map(
+        (role) => `<li><button class="link" data-open-role="${esc(role.role_id)}"
+          data-open-section="${{ hours: "hours", location: "location" }[role.inactive] || "entities"}"
+          >${esc(role.name)}</button>: ${esc(this._because(role))}</li>`
+      )
+      .join("");
+    host.innerHTML = `<div class="verdict ${TONE[level] || ""}">
+      <p><strong>${esc(headline)}</strong></p>
+      ${lines.map((line) => `<p>${esc(line)}</p>`).join("")}
+      ${roles ? `<ul>${roles}</ul>` : ""}
+    </div>`;
+  }
+
+  /** Why one role gives what it gives, in words. */
+  _because(role) {
+    if (role.inactive === "ended") return "not in force, because their access has ended.";
+    if (role.inactive === "hours") return "not in force at this hour.";
+    if (role.inactive === "location") {
+      return "not in force, because of where they are or because that is not known.";
+    }
+    switch (role.because) {
+      case "denied":
+        return "an exception gives no access.";
+      case "capped":
+        return "an exception withholds it.";
+      case "dashboard":
+        return "view only, because a dashboard they have shows it.";
+      case "allowed":
+        return role.level === "control" ? "view and control." : "view only.";
+      default:
+        return "does not include it.";
+    }
+  }
+
+  async _openChecker(user, entity) {
+    if (!(await this._confirmDiscard())) return;
+    this._check = { user, entity: entity || "", result: null, error: "" };
+    this._tab = "overview";
+    this._notice = null;
+    this._syncUrl();
+    this._render();
+    window.scrollTo(0, 0);
+    this._loadForTab();
+    this._runCheck();
+  }
+
+  async _openRole(roleId, section) {
+    if (!this._roles.some((role) => role.id === roleId)) return;
+    if (!(await this._confirmDiscard())) return;
+    this._selected = roleId;
+    if (section) this._open.add(section);
+    this._tab = "roles";
+    this._notice = null;
+    this._syncUrl();
+    this._loadDraft();
+    this._render();
+    window.scrollTo(0, 0);
+  }
+
   _rolesView() {
     const list = this._roles
       .map(
         (role) => `
-        <li data-role="${esc(role.id)}" aria-selected="${this._selected === role.id}">
-          <span>${esc(role.name)}</span>
+        <li><button data-role="${esc(role.id)}"
+          aria-current="${this._selected === role.id}">
+          <span>${esc(role.name)}<span class="meta">${this._holders(role.id)}</span></span>
           ${role.system_generated ? '<span class="badge">built in</span>' : ""}
-        </li>`
+        </button></li>`
       )
       .join("");
 
@@ -1052,6 +1526,11 @@ class AetosoneRbacPanel extends HTMLElement {
       </div>`;
   }
 
+  _holders(roleId) {
+    const n = this._bindings.filter((user) => user.role_ids.includes(roleId)).length;
+    return n ? plural(n, "person", "people") : "Nobody";
+  }
+
   /** The editor is built as nodes, not markup: the pickers hold their own state. */
   _mountEditor() {
     const host = this.shadowRoot.getElementById("editor");
@@ -1068,30 +1547,53 @@ class AetosoneRbacPanel extends HTMLElement {
     const locked = draft.system_generated;
 
     host.innerHTML = `
-      <h2>${esc(draft.name)}</h2>
-      <p class="hint">${
-        locked
-          ? "Built-in roles cannot be edited. Clone this one to start from its settings."
-          : "Changes apply as soon as you save. No restart, no reload for the people affected."
-      }</p>
+      <div class="title-row">
+        <div>
+          <h2>${esc(draft.name)}</h2>
+          <p class="hint">${
+            locked
+              ? `${esc(draft.description)} Built-in roles cannot be edited. Clone this one to start from its settings.`
+              : "Changes apply as soon as you save. No restart, no reload for the people affected."
+          }</p>
+        </div>
+        <ha-button id="clone" appearance="${locked ? "filled" : "plain"}">Clone</ha-button>
+        ${locked ? "" : '<ha-button id="delete" appearance="plain" variant="danger">Delete</ha-button>'}
+      </div>
 
       <div class="field">
         <ha-input id="name" label="Name" value="${esc(draft.name)}"
           ${locked ? "disabled" : ""}></ha-input>
       </div>
 
+      <section class="map" id="access-map" aria-label="What this role sees"></section>
+
       <div id="record-host"></div>
 
       <div class="actions expand-all">
-        <ha-button id="toggle-sections">Expand all</ha-button>
+        <ha-button id="toggle-sections" appearance="plain">Expand all</ha-button>
       </div>
+
+      <ha-expansion-panel data-section="entities" data-title="Entities: what this role can see"
+        header="Entities: what this role can see">
+        <div class="card-content">      <p class="hint">The first row is where every entity starts. Add rows below
+        it to override that for particular areas, domains, labels, floors or
+        devices — most roles are one of each: see everything, except the locks.
+        This decides what a role sees wherever it goes, including on the screens
+        chosen below.</p>
+      <div id="sees-nothing"></div>
+      <div id="rules"></div>
+      <div class="actions">
+        <ha-button id="add-rule" ${locked ? "disabled" : ""}>Add exception</ha-button>
+      </div>
+        </div>
+      </ha-expansion-panel>
 
       <ha-expansion-panel data-section="apps" data-title="Where this role can go"
         header="Where this role can go">
         <div class="card-content">      <p class="hint">Every dashboard, add-on and built-in screen in the sidebar.
         Unticking one hides it and refuses the requests behind it. This decides
         which screens they can reach, not what appears on them: a dashboard they
-        can open still shows only the entities allowed below.</p>
+        can open still shows only the entities allowed above.</p>
       <div class="checks" id="apps">${this._visibleApps()
         .filter((app) => app.kind !== "lovelace")
         .map(
@@ -1163,21 +1665,6 @@ class AetosoneRbacPanel extends HTMLElement {
             enforced on the wire -- it is only the editor's own button that
             will not appear for it.</p>
         </div>
-      </div>
-        </div>
-      </ha-expansion-panel>
-
-      <ha-expansion-panel data-section="entities" data-title="Entities: what this role can see"
-        header="Entities: what this role can see">
-        <div class="card-content">      <p class="hint">The first row is where every entity starts. Add rows below
-        it to override that for particular areas, domains, labels, floors or
-        devices — most roles are one of each: see everything, except the locks.
-        This decides what a role sees wherever it goes, including on the screens
-        chosen above.</p>
-      <div id="sees-nothing"></div>
-      <div id="rules"></div>
-      <div class="actions">
-        <ha-button id="add-rule" ${locked ? "disabled" : ""}>Add exception</ha-button>
       </div>
         </div>
       </ha-expansion-panel>
@@ -1310,36 +1797,32 @@ class AetosoneRbacPanel extends HTMLElement {
         </div>
       </ha-expansion-panel>
 
-      <div class="actions">
-        <ha-button id="save" ${locked ? "disabled" : ""}>Save</ha-button>
-        <ha-button id="clone">Clone</ha-button>
-        <span class="spacer"></span>
-        <ha-button id="delete" ${locked ? "disabled" : ""}>Delete</ha-button>
-      </div>`;
+      ${
+        locked
+          ? ""
+          : `<div class="savebar" id="savebar">
+        <span class="state" id="draft-state" role="status"></span>
+        <ha-button id="discard" appearance="plain" hidden>Discard</ha-button>
+        <ha-button id="save">Save</ha-button>
+      </div>`
+      }`;
 
     host.querySelector("#record-host").innerHTML = this._recordSection(locked);
 
     host.querySelectorAll("[data-section]").forEach((panel) => {
-      // The section's own explanation belongs to the header, not to the body:
-      // it is most wanted while the section is shut and you are deciding
-      // whether to open it. Lifted from the markup so it is written once.
+      // A folded section says what it is for in one line. The full explanation
+      // stays inside, where it is read once and not scrolled past every time.
       //
       // Built into the header *slot* rather than handed over as `secondary`,
       // because the component renders those two lines hard against each other
       // inside its shadow, where nothing out here can put a gap between them.
-      const blurb = panel.querySelector(".card-content > p.hint");
-      if (blurb && !panel.querySelector('[slot="header"]')) {
-        const header = document.createElement("div");
-        header.slot = "header";
-        header.className = "sec-header";
-        header.innerHTML = `<div class="sec-title">${esc(panel.dataset.title)}
-            <span class="sec-state"></span></div>
-          <p class="sec-blurb">${esc(
-            blurb.textContent.replace(/\s+/g, " ").trim()
-          )}</p>`;
-        panel.insertBefore(header, panel.firstChild);
-        blurb.remove();
-      }
+      const header = document.createElement("div");
+      header.slot = "header";
+      header.className = "sec-header";
+      header.innerHTML = `<div class="sec-title">${esc(panel.dataset.title)}
+          <span class="sec-state"></span></div>
+        <p class="sec-blurb">${esc(BLURBS[panel.dataset.section] || "")}</p>`;
+      panel.insertBefore(header, panel.firstChild);
       panel.expanded = this._open.has(panel.dataset.section);
       panel.addEventListener("expanded-changed", (event) => {
         event.stopPropagation();
@@ -1414,7 +1897,12 @@ class AetosoneRbacPanel extends HTMLElement {
     // few of them (the name, the app checkboxes) live in the DOM until
     // `_payload` reads them, and the snapshot has to see the same source the
     // comparison later will.
-    this._baseline = locked ? null : this._serializeDraft();
+    //
+    // Kept across renders. A render in the middle of an edit must not take the
+    // edited role for the stored one, or the edit reads as saved.
+    if (locked) this._baseline = null;
+    else if (this._baseline == null) this._baseline = this._serializeDraft();
+    this._lastEdit = this._serializeDraft();
     if (!locked) {
       // One set of listeners over the whole editor rather than one per
       // control: the only question here is whether the payload now differs
@@ -1425,13 +1913,16 @@ class AetosoneRbacPanel extends HTMLElement {
       // Listened for in the *capture* phase, because every one of those
       // control handlers calls `stopPropagation()` in the bubble phase --
       // capture runs first, top-down, and reaches here before the target
-      // stops the event. A microtask defers the check to after the control's
-      // own handler has written the new value onto the draft.
-      const mark = () => Promise.resolve().then(() => this._refreshDirty());
-      for (const type of ["input", "change", "value-changed", "selected"]) {
+      // stops the event. `click` is for the buttons that add and remove rows.
+      // The check waits for the next task: microtasks run between the listeners
+      // of a real click, which is before the button's own handler.
+      const mark = () => setTimeout(() => this._edited(), 0);
+      for (const type of ["input", "change", "value-changed", "selected", "click"]) {
         host.addEventListener(type, mark, true);
       }
     }
+    this._showPreview();
+    this._schedulePreview(0);
     this._refreshDirty();
   }
 
@@ -1452,8 +1943,220 @@ class AetosoneRbacPanel extends HTMLElement {
     }
   }
 
-  /** Whether the draft differs from the role as it was loaded. */
+  /** Something in the editor may have changed: bring what depends on it along. */
+  _edited() {
+    if (this._tab !== "roles" || !this._draft || this._draft.system_generated) return;
+    const root = this.shadowRoot;
+    if (!root.getElementById("name")) return;
+    // These live in the form until a save reads them. Copied onto the draft as
+    // well, so a render in between draws them as they were left.
+    this._draft.name = root.getElementById("name").value;
+    this._draft.tiers = {
+      ...(this._draft.tiers || {}),
+      max: root.getElementById("tier-admin").checked ? "admin" : "user",
+    };
+    this._draft.reportAsAdmin = root.getElementById("report-as-admin").checked;
+    this._draft.appDenied = this._deniedApps(root);
+
+    const now = this._serializeDraft();
+    if (now === this._lastEdit) return;
+    this._lastEdit = now;
+    this._refreshDirty();
+    this._refreshSummaries();
+    this._schedulePreview();
+  }
+
+  _schedulePreview(delay = PREVIEW_DELAY_MS) {
+    clearTimeout(this._previewTimer);
+    this._previewTimer = setTimeout(() => this._loadPreview(), delay);
+  }
+
+  /** Ask what the role sees with the edits in the form. Nothing is stored. */
+  async _loadPreview() {
+    if (this._tab !== "roles" || !this._draft || !this.isConnected) return;
+    const asked = ++this._previewAsked;
+    let preview;
+    try {
+      preview = await this._call("preview", {
+        role_id: this._draft.id,
+        ...(this._isDirty() ? { changes: this._payload() } : {}),
+      });
+    } catch (err) {
+      // An unfinished edit can be one the server does not accept yet. Saving
+      // says so; the picture only stops claiming to know.
+      preview = { error: err.message || String(err) };
+    }
+    if (asked !== this._previewAsked) return;
+    this._preview = preview;
+    this._showPreview();
+    this._refreshDirty();
+  }
+
+  /** Draw what the role sees, in total and room by room. */
+  _showPreview() {
+    const host = this.shadowRoot.getElementById("access-map");
+    if (!host || !this._draft) return;
+    const preview = this._preview;
+    if (!preview || preview.error) {
+      host.innerHTML = `<h3>What this role sees</h3><p class="hint" style="margin:0">${
+        preview ? `Can't show this yet: ${esc(preview.error)}` : "Working it out&hellip;"
+      }</p>`;
+      return;
+    }
+    const focused = this.shadowRoot.activeElement;
+    const held = focused && host.contains(focused) ? focused.dataset.keep : null;
+    const locked = this._draft.system_generated;
+    const { totals } = preview;
+    const named = preview.areas.filter((area) => area.area_id);
+    const rest = preview.areas.filter((area) => !area.area_id);
+    const shown = this._allAreas ? named : named.slice(0, AREAS_SHOWN);
+    const words = (counts) =>
+      [
+        [counts.control, "control"],
+        [counts.read, "view"],
+        [counts.none, "hidden"],
+      ]
+        .filter(([n]) => n)
+        .map(([n, word]) => `${n} ${word}`)
+        .join(", ");
+
+    const room = (area) => {
+      const inside = `<span class="name">${esc(area.name || "Not in a room")}</span>
+        ${accessBar(area)}<span class="meta">${words(area)}</span>`;
+      if (locked || !area.area_id) return `<div class="room">${inside}</div>`;
+      const open = this._openArea === area.area_id;
+      return `<button class="room" data-area="${esc(area.area_id)}"
+          data-keep="area ${esc(area.area_id)}" aria-expanded="${open}">${inside}</button>
+        ${open ? this._roomAccess(area) : ""}`;
+    };
+
+    host.innerHTML = `<h3>What this role sees</h3>
+      ${accessBar(totals)}
+      <div class="key">
+        <span><i class="control"></i>${totals.control} view and control</span>
+        <span><i class="read"></i>${totals.read} view only</span>
+        <span><i class="none"></i>${totals.none} hidden</span>
+      </div>
+      ${this._changesHtml(preview.changes)}
+      ${
+        named.length
+          ? `<div class="rooms">${shown.map(room).join("")}${
+              shown.length === named.length ? rest.map(room).join("") : ""
+            }</div>`
+          : ""
+      }
+      ${
+        named.length > AREAS_SHOWN
+          ? `<button class="link" id="all-areas" data-keep="all">${
+              this._allAreas ? "Show fewer rooms" : `Show all ${named.length} rooms`
+            }</button>`
+          : ""
+      }`;
+
+    const details = host.querySelector("details");
+    if (details) {
+      details.addEventListener("toggle", () => {
+        this._changesOpen = details.open;
+      });
+    }
+    host.querySelectorAll("[data-area]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const id = button.dataset.area;
+        this._openArea = this._openArea === id ? null : id;
+        this._showPreview();
+      });
+    });
+    host.querySelectorAll("[data-access]").forEach((button) => {
+      button.addEventListener("click", () =>
+        this._setArea(this._openArea, button.dataset.access)
+      );
+    });
+    const all = host.querySelector("#all-areas");
+    if (all) {
+      all.addEventListener("click", () => {
+        this._allAreas = !this._allAreas;
+        this._showPreview();
+      });
+    }
+    // Drawing this again replaced whatever had focus in it.
+    if (held) {
+      const again = [...host.querySelectorAll("[data-keep]")].find(
+        (el) => el.dataset.keep === held
+      );
+      if (again) again.focus();
+    }
+  }
+
+  _changesHtml(changes) {
+    const { gained_count: more, lost_count: less } = changes;
+    if (!more && !less) return "";
+    const word = { none: "hidden", read: "view", control: "control" };
+    const rows = [...changes.gained, ...changes.lost]
+      .map(
+        (c) =>
+          `<li>${esc(this._entityName(c.entity_id))}: ${word[c.from]} to ${word[c.to]}</li>`
+      )
+      .join("");
+    const unnamed = more + less - changes.gained.length - changes.lost.length;
+    return `<details class="changes" ${this._changesOpen ? "open" : ""}>
+      <summary>Once saved: ${this._changeWords(changes)}</summary>
+      <ul>${rows}${unnamed ? `<li>and ${unnamed} more</li>` : ""}</ul>
+    </details>`;
+  }
+
+  _changeWords({ gained_count: more, lost_count: less }) {
+    return [
+      more && `more access to ${plural(more, "entity", "entities")}`,
+      less && `less access to ${plural(less, "entity", "entities")}`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  }
+
+  /** The choices for one room, written as an exception for its area. */
+  _roomAccess(area) {
+    const rule = this._draft.rules.find(
+      (r) => r.target === "area_ids" && r.ids.includes(area.area_id)
+    );
+    const current = rule ? rule.access : "";
+    // Nothing but a denial narrows an unfiltered role, so a grant would be
+    // dropped on save.
+    const full = this._draft.base === "full";
+    return `<div class="room-access" role="group" aria-label="Access to ${esc(area.name)}">
+      <p class="hint">Access to everything in ${esc(area.name)}. Exceptions for a
+        type of device or a single one still count.</p>
+      <div class="chips">${AREA_ACCESS.map(
+        (o) => `<button class="chip" data-access="${o.value}" data-keep="access ${o.value}"
+          aria-pressed="${o.value === current}"
+          ${full && (o.value === "read" || o.value === "control") ? "disabled" : ""}
+          >${o.label}</button>`
+      ).join("")}</div>
+    </div>`;
+  }
+
+  /** Give one area its own access, through the same exceptions the list edits. */
+  _setArea(areaId, access) {
+    const rules = this._draft.rules;
+    for (const rule of rules) {
+      if (rule.target === "area_ids") rule.ids = rule.ids.filter((id) => id !== areaId);
+    }
+    if (access) {
+      const same = rules.find(
+        (r) => r.target === "area_ids" && r.access === access && r.ids.length
+      );
+      if (same) same.ids = [...same.ids, areaId];
+      else rules.push({ target: "area_ids", ids: [areaId], access });
+    }
+    this._draft.rules = rules.filter((r) => r.target !== "area_ids" || r.ids.length);
+    this._mountRules(this.shadowRoot.getElementById("rules"), false);
+    this._syncRaw();
+    this._showPreview();
+  }
+
+  /** Whether anything on the open tab would be lost by leaving it. */
   _isDirty() {
+    if (this._tab === "users") return this._changedBindings().length > 0;
+    if (this._tab !== "roles") return false;
     if (this._baseline == null) return false;
     return this._serializeDraft() !== this._baseline;
   }
@@ -1470,6 +2173,13 @@ class AetosoneRbacPanel extends HTMLElement {
     // says there is something unsaved.
     save.textContent = dirty ? "Save changes" : "Save";
     save.classList.toggle("dirty", dirty);
+    this.shadowRoot.getElementById("savebar").classList.toggle("dirty", dirty);
+    this.shadowRoot.getElementById("discard").hidden = !dirty;
+    const changes = (dirty && this._preview && this._preview.changes) || {};
+    const words = this._changeWords(changes);
+    this.shadowRoot.getElementById("draft-state").textContent = dirty
+      ? `Not saved yet.${words ? ` Once saved: ${words}.` : ""}`
+      : "All changes saved.";
   }
 
   /**
@@ -1514,7 +2224,7 @@ class AetosoneRbacPanel extends HTMLElement {
             normally for a few minutes. Everything they touch is added here when
             you stop.</p>
         </div>
-        <ha-button id="record-start">Record</ha-button>
+        <ha-button id="record-start" appearance="filled">Record</ha-button>
       </div>`;
     }
     const counts = [
@@ -1677,7 +2387,7 @@ class AetosoneRbacPanel extends HTMLElement {
       ? ""
       : `<ha-alert alert-type="info">This role can see no entities, so its
          dashboards will open but come up empty. Add an exception below to let
-         it see something. Ticking a dashboard under "Where this role can go"
+         it see something. Ticking a dashboard under "Dashboards"
          decides whether the screen is reachable, not what is on it.</ha-alert>`;
   }
 
@@ -2263,47 +2973,223 @@ class AetosoneRbacPanel extends HTMLElement {
     }
   }
 
+  /** The roles picked for a user, saved or not. */
+  _rolesOf(user) {
+    return this._bindDraft[user.user_id] || user.role_ids;
+  }
+
+  _changedBindings() {
+    const key = (ids) => [...ids].sort().join(" ");
+    return this._bindings.filter(
+      (user) =>
+        key(this._rolesOf(user)) !== key(user.role_ids) ||
+        // Without a role there is nothing to end.
+        (this._rolesOf(user).length > 0 && this._endChanged(user))
+    );
+  }
+
+  _endChanged(user) {
+    const picked = this._endDraft[user.user_id];
+    if (picked === undefined) return false;
+    // An end that could not be read is listed as passed, without a date.
+    return picked !== (user.ends || null) || (user.ended && !user.ends);
+  }
+
+  _dropBindings() {
+    this._bindDraft = {};
+    this._endDraft = {};
+    this._openEnd = null;
+  }
+
+  /** When a user's access ends, saved or not: "YYYY-MM-DD HH:MM:SS" or null. */
+  _endOf(user) {
+    const picked = this._endDraft[user.user_id];
+    return picked === undefined ? user.ends || null : picked;
+  }
+
+  /** The clock of the home `days` from now, in the shape the picker takes. */
+  _homeTime(days = 0) {
+    const zone = ((this._hass || {}).config || {}).time_zone;
+    // Swedish writes a date the way the picker does.
+    const now = new Date(Date.now() + days * DAY_S * 1000).toLocaleString("sv-SE", {
+      timeZone: zone || undefined,
+    });
+    return `${now.slice(0, 16)}:00`;
+  }
+
+  _endWords(end) {
+    // Read as it is written: it is already the time in the home.
+    const [y, mo, d, h, mi] = end.split(/[- :]/).map(Number);
+    return new Date(y, mo - 1, d, h, mi).toLocaleString((this._hass || {}).language, {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  _endLabel(user) {
+    const end = this._endOf(user);
+    if (user.ended && !this._endChanged(user)) {
+      return end ? `Access ended ${this._endWords(end)}` : "Access ended";
+    }
+    return end ? `Access ends ${this._endWords(end)}` : "Set when access ends";
+  }
+
+  /** The end of one person's access: a line that opens into the choices. */
+  _mountEnd(host) {
+    const user = this._bindings.find((u) => u.user_id === host.dataset.ends);
+    const focused = this.shadowRoot.activeElement;
+    const held = focused && host.contains(focused) ? focused.dataset.keep : null;
+    host.innerHTML = "";
+    if (!user || !this._rolesOf(user).length) return;
+    const open = this._openEnd === user.user_id;
+    host.innerHTML = `<button class="link" data-keep="end" aria-expanded="${open}"
+        >${esc(this._endLabel(user))}</button>
+      ${
+        open
+          ? `<p class="hint" style="margin:0">After this they can still sign in, but see and
+              control nothing. Uses the clock of the home.</p>
+            <div class="chips" role="group" aria-label="How long">${ENDS_IN.map(
+              (o) => `<button class="chip" data-days="${o.days}" data-keep="days ${o.days}"
+                aria-pressed="${o.days === 0 && !this._endOf(user) && (!user.ended || this._endChanged(user))}">${o.label}</button>`
+            ).join("")}</div>`
+          : ""
+      }`;
+    host.querySelector(".link").addEventListener("click", () => {
+      this._openEnd = open ? null : user.user_id;
+      this._refreshBindings();
+    });
+    host.querySelectorAll("[data-days]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const days = Number(chip.dataset.days);
+        this._endDraft[user.user_id] = days ? this._homeTime(days) : null;
+        this._refreshBindings();
+      });
+    });
+    if (open) {
+      const pick = document.createElement("ha-selector");
+      pick.hass = this._hass;
+      pick.selector = { datetime: {} };
+      pick.label = "Or pick a date and time";
+      pick.required = false;
+      pick.value = this._endOf(user) || undefined;
+      pick.addEventListener("value-changed", (event) => {
+        event.stopPropagation();
+        const value = event.detail.value || null;
+        pick.value = value || undefined;
+        this._endDraft[user.user_id] = value;
+        // Only the words around it: drawing the picker again would take the
+        // focus out of the field being typed in.
+        host.querySelector(".link").textContent = this._endLabel(user);
+        host.querySelector('[data-days="0"]').setAttribute("aria-pressed", String(!value));
+        this._refreshBindings(false);
+      });
+      host.append(pick);
+    }
+    if (held) {
+      const again = [...host.querySelectorAll("[data-keep]")].find(
+        (el) => el.dataset.keep === held
+      );
+      if (again) again.focus();
+    }
+  }
+
+  _userNote(user) {
+    if (user.is_owner) return "Owner. Always has full access.";
+    if (this._rolesOf(user).length) {
+      return this._rolesOf(user).length > 1 ? "Has everything any of these roles allows." : "";
+    }
+    const group = user.is_admin ? "Administrator" : "User";
+    if (user.ends || user.ended) {
+      return user.role_ids.length
+        ? `Without a role they get back the access AetosOne gives them (${group}). To keep them out, leave the role on.`
+        : "Their role was deleted, so they have no access until you pick another.";
+    }
+    return `No role, so they keep the access AetosOne gives them (${group}).`;
+  }
+
   _usersView() {
     const rows = this._bindings
       .map((user) => {
-        // Checkboxes rather than a single select: a person can hold more than
-        // one role, and a single select would quietly drop the others on save.
-        const boxes = this._roles
-          .map(
-            (role) => `<div class="check">
-              <ha-checkbox data-user="${esc(user.user_id)}"
-                value="${esc(role.id)}"
-                ${user.role_ids.includes(role.id) ? "checked" : ""}
-                ${user.is_owner ? "disabled" : ""}></ha-checkbox>
-              <span class="check-label">${esc(role.name)}</span>
-            </div>`
-          )
-          .join("");
-        const note = user.is_owner
-          ? '<span class="badge">owner, always unrestricted</span>'
-          : "";
-        const fallback = user.role_ids.length
+        const name = user.name || user.user_id;
+        const held = this._rolesOf(user);
+        // Several can be on at once: a person can hold more than one role, and a
+        // single choice would quietly drop the others on save.
+        const chips = user.is_owner
           ? ""
-          : `<div class="hint" style="margin:6px 0 0">Unassigned, so they keep the
-             access AetosOne already gives them (${user.is_admin ? "Administrator" : "User"}).</div>`;
-        return `<tr>
-          <td>${esc(user.name || user.user_id)} ${note}</td>
-          <td><div class="checks">${boxes}</div>${fallback}</td>
-        </tr>`;
+          : `<div class="chips" role="group" aria-label="Roles for ${esc(name)}">${this._roles
+              .map(
+                (role) => `<button class="chip" data-user="${esc(user.user_id)}"
+                  data-pick="${esc(role.id)}"
+                  aria-pressed="${held.includes(role.id)}">${esc(role.name)}</button>`
+              )
+              .join("")}</div>`;
+        return `<div class="person" data-person="${esc(name.toLowerCase())}">
+          <span class="initial" aria-hidden="true">${esc([...name][0] || "?").toUpperCase()}</span>
+          <div class="who"><strong>${esc(name)}</strong>
+            <p class="hint" data-note="${esc(user.user_id)}">${esc(this._userNote(user))}</p></div>
+          <ha-button appearance="plain" data-check-user="${esc(user.user_id)}"
+            aria-label="Check access for ${esc(name)}">Check access</ha-button>
+          ${chips}
+          ${user.is_owner ? "" : `<div class="ends" data-ends="${esc(user.user_id)}"></div>`}
+        </div>`;
       })
       .join("");
 
     return `<ha-card>
       <div class="card-content">
         <h2>Users</h2>
-        <p class="hint">Anyone unassigned keeps exactly the
-          access AetosOne already gives them, so you can roll this out one
-          person at a time. The owner is always unrestricted, and that is the way
-          back in if a role locks you out.</p>
-        <table><thead><tr><th>Person</th><th>Role</th></tr></thead><tbody>${rows}</tbody></table>
-        <div class="actions"><ha-button id="save-bindings">Save</ha-button></div>
+        <p class="hint">Tap a role to give it to someone or take it away. Anyone
+          without a role keeps the access AetosOne already gives them, so you can
+          start with one person. Set when access ends for a guest, and it stops
+          by itself. The owner is always unrestricted, and that is
+          the way back in if a role locks you out.</p>
+        ${
+          this._bindings.length > 6
+            ? `<ha-input id="user-filter" type="search" label="Find a person"
+                value="${esc(this._userFilter)}"></ha-input>`
+            : ""
+        }
+        <div id="people">${rows}</div>
+        <p class="hint" id="no-people" hidden>Nobody by that name.</p>
+        <div class="savebar" id="bindings-bar">
+          <span class="state" id="bindings-state" role="status"></span>
+          <ha-button id="discard-bindings" appearance="plain" hidden>Discard</ha-button>
+          <ha-button id="save-bindings">Save</ha-button>
+        </div>
       </div>
     </ha-card>`;
+  }
+
+  /** Bring the Users tab in step with what has been picked, in place. */
+  _refreshBindings(ends = true) {
+    const root = this.shadowRoot;
+    const bar = root.getElementById("bindings-bar");
+    if (!bar) return;
+    const changed = this._changedBindings().length;
+    bar.classList.toggle("dirty", changed > 0);
+    root.getElementById("discard-bindings").hidden = !changed;
+    root.getElementById("save-bindings").disabled = !changed;
+    root.getElementById("bindings-state").textContent = changed
+      ? `Not saved yet. Changes for ${plural(changed, "person", "people")}.`
+      : "All changes saved.";
+    for (const user of this._bindings) {
+      const note = [...root.querySelectorAll("[data-note]")].find(
+        (el) => el.dataset.note === user.user_id
+      );
+      if (note) note.textContent = this._userNote(user);
+    }
+    if (ends) root.querySelectorAll("[data-ends]").forEach((el) => this._mountEnd(el));
+    const needle = this._userFilter.trim().toLowerCase();
+    let shown = 0;
+    root.querySelectorAll("[data-person]").forEach((row) => {
+      row.hidden = !row.dataset.person.includes(needle);
+      if (!row.hidden) shown += 1;
+    });
+    root.getElementById("no-people").hidden = shown > 0;
   }
 
   _settingsView() {
@@ -2496,7 +3382,7 @@ class AetosoneRbacPanel extends HTMLElement {
               : ""
           }
         </div>
-        <table>
+        <table class="stack">
           <thead><tr><th class="nowrap">When</th><th>Person</th><th>Request</th><th>Why</th><th>Entities</th></tr></thead>
           <tbody id="denial-rows">${body}</tbody>
         </table>
@@ -2512,16 +3398,21 @@ class AetosoneRbacPanel extends HTMLElement {
           <td class="nowrap" title="${esc(
             d.ts ? new Date(d.ts * 1000).toLocaleString() : ""
           )}">${timeAgo(d.ts) ? esc(timeAgo(d.ts)) : "&mdash;"}</td>
-          <td>${esc(d.user_name || d.user_id)}</td>
-          <td><code>${esc(d.name)}</code>${
+          <td data-label="Person">${esc(d.user_name || d.user_id)}</td>
+          <td data-label="Request"><code>${esc(d.name)}</code>${
             d.count > 1 ? ` <span class="hint">&times;${d.count}</span>` : ""
           }</td>
-          <td>${esc(this._reason(d.reason))}${
+          <td data-label="Why">${esc(this._reason(d.reason))}${
             // Absent on denials recorded before this was logged, and on the
             // few refusals that carry no diagnostic worth showing.
             d.detail ? `<span class="detail">${esc(d.detail)}</span>` : ""
           }</td>
-          <td class="hint" style="margin:0">${esc(d.resources.join(", "))}</td>
+          <td>${esc(d.resources.join(", "))}${
+            d.resources.length && this._bindings.some((u) => u.user_id === d.user_id)
+              ? `<br><button class="link" data-check-user="${esc(d.user_id)}"
+                  data-check-entity="${esc(d.resources[0])}">Check access</button>`
+              : ""
+          }</td>
         </tr>`
       )
       .join("");
@@ -2589,17 +3480,22 @@ class AetosoneRbacPanel extends HTMLElement {
    */
   async _selectTab(tab, focus = false) {
     if (tab === this._tab && !focus) return;
-    if (this._tab === "roles" && tab !== "roles" && !(await this._confirmDiscard())) {
-      return;
-    }
+    if (tab !== this._tab && !(await this._confirmDiscard())) return;
     this._tab = tab;
     this._notice = null;
     this._syncUrl();
     if (focus) this._focusTab = tab;
     // Denials and settings fetch their own data, and `_loadForTab` re-renders
     // once it lands; everything else renders now.
+    // The overview has something to show meanwhile, so it does both.
     if (tab === "denials" || tab === "settings") this._loadForTab();
-    else this._render();
+    else {
+      this._render();
+      if (tab === "overview") {
+        if (focus) this._focusTab = tab;
+        this._loadForTab();
+      }
+    }
   }
 
   /**
@@ -2652,8 +3548,34 @@ class AetosoneRbacPanel extends HTMLElement {
     };
     // Creating a role selects the new one, so it abandons the draft too.
     on("new-role", async () => {
-      if (await this._confirmDiscard()) this._createRole();
+      if (await this._confirmDiscard()) this._newRole();
     });
+    on("discard", () => {
+      this._loadDraft();
+      this._render();
+    });
+    on("discard-bindings", () => {
+      this._dropBindings();
+      this._render();
+    });
+    root.querySelectorAll("[data-pick]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const user = this._bindings.find((u) => u.user_id === chip.dataset.user);
+        const held = new Set(this._rolesOf(user));
+        if (!held.delete(chip.dataset.pick)) held.add(chip.dataset.pick);
+        this._bindDraft[user.user_id] = [...held];
+        chip.setAttribute("aria-pressed", String(held.has(chip.dataset.pick)));
+        this._refreshBindings();
+      });
+    });
+    const people = root.getElementById("user-filter");
+    if (people) {
+      people.addEventListener("input", () => {
+        this._userFilter = people.value || "";
+        this._refreshBindings();
+      });
+    }
+    this._refreshBindings();
     on("toggle-sections", () => this._toggleSections());
     on("record-start", () => this._record("start"));
     on("record-stop", () => this._record("keep"));
@@ -2897,17 +3819,52 @@ class AetosoneRbacPanel extends HTMLElement {
       }
     } catch (err) {
       this._notice = { kind: "error", text: err.message || String(err) };
-      keepDraft = this._pending !== null;
+      // Nothing was stored, so what was being edited is still the only copy.
+      keepDraft = true;
     }
     this._pending = null;
     await this._refresh(keepDraft);
   }
 
-  _createRole() {
-    this._guard(async () => {
-      const role = await this._call("roles/create", { role: { name: "New role" } });
-      this._selected = role.id;
-    }, "Role created.");
+  /** Offer the starting points, then create the one that was picked. */
+  async _newRole() {
+    const starters = (this._catalog || {}).starters || [];
+    const card = (id, icon, name, summary) =>
+      `<button class="starter" data-starter="${esc(id)}">
+        <ha-icon icon="${esc(icon)}"></ha-icon>
+        <span><strong>${esc(name)}</strong><span class="hint">${esc(summary)}</span></span>
+      </button>`;
+    const { overlay, close, answer } = this._openModal(
+      `<div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="starter-title">
+        <h2 id="starter-title">Start a new role from</h2>
+        <p>Nobody has the role until you give it to them, and you can change all of it.</p>
+        <div class="starters">
+          ${starters.map((x) => card(x.id, x.icon, x.name, x.summary)).join("")}
+          ${card("", "mdi:plus", "Blank", "Sees nothing until you add it.")}
+        </div>
+        <div class="modal-actions">
+          <ha-button data-cancel appearance="plain">Cancel</ha-button>
+        </div>
+      </div>`,
+      ".starter"
+    );
+    overlay.querySelectorAll("[data-starter]").forEach((button) => {
+      button.addEventListener("click", () => close(button.dataset.starter));
+    });
+    const picked = await answer;
+    if (picked === false) return;
+    const starter = starters.find((x) => x.id === picked);
+    const role = starter ? { ...starter.role } : { name: "New role" };
+    const taken = this._roles.map((r) => r.name);
+    const name = role.name;
+    for (let n = 2; taken.includes(role.name); n += 1) role.name = `${name} ${n}`;
+    this._guard(
+      async () => {
+        const created = await this._call("roles/create", { role });
+        this._selected = created.id;
+      },
+      `${role.name} created. Adjust it here, then give it to someone under Users.`
+    );
   }
 
   _saveRole() {
@@ -2936,6 +3893,8 @@ class AetosoneRbacPanel extends HTMLElement {
             GRANT_SECTIONS.map((section) => [section.id, source[section.id]])
           ),
           schedule: source.schedule,
+          // Left out, the copy would hold everywhere while the original does not.
+          location: source.location,
         },
       });
       this._selected = role.id;
@@ -2967,91 +3926,110 @@ class AetosoneRbacPanel extends HTMLElement {
    * and `window.confirm` is the fallback if the DOM is not there to put it in.
    */
   _confirm({ title, text, confirmText, dismissText, destructive = true }) {
-    const root = this.shadowRoot;
-    if (!root) return Promise.resolve(window.confirm(`${title}\n\n${text}`));
-
-    return new Promise((resolve) => {
-      const previous = root.activeElement;
-      const overlay = document.createElement("div");
-      overlay.className = "modal-backdrop";
-      overlay.innerHTML = `
-        <div class="modal" role="alertdialog" aria-modal="true"
-          aria-labelledby="modal-title" aria-describedby="modal-text">
-          <h2 id="modal-title">${esc(title)}</h2>
-          <p id="modal-text">${esc(text)}</p>
-          <div class="modal-actions">
-            <ha-button id="modal-cancel" appearance="plain">${esc(dismissText || "Cancel")}</ha-button>
-            <ha-button id="modal-confirm" class="${destructive ? "destructive" : ""}"
-              >${esc(confirmText || "Delete")}</ha-button>
-          </div>
-        </div>`;
-
-      let settled = false;
-      const finish = (value) => {
-        if (settled) return;
-        settled = true;
-        document.removeEventListener("keydown", onKey, true);
-        overlay.remove();
-        this._modal = null;
-        // Put focus back where it was, unless that element has since gone.
-        if (previous && previous.isConnected) {
-          try {
-            previous.focus();
-          } catch (_) {
-            // Focus is a courtesy; the answer must still go out.
-          }
-        }
-        resolve(value);
-      };
-
-      const onKey = (event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          finish(false);
-        }
-      };
-
-      overlay.addEventListener("click", (event) => {
-        if (event.target === overlay) finish(false);
-      });
-      document.addEventListener("keydown", onKey, true);
-
-      // Kept on the instance so `_render` can put it back: a render replaces the
-      // whole shadow root, and the record poll can fire one while this is open.
-      this._modal = overlay;
-      root.appendChild(overlay);
-      overlay.querySelector("#modal-cancel").addEventListener("click", () =>
-        finish(false)
-      );
-      overlay.querySelector("#modal-confirm").addEventListener("click", () =>
-        finish(true)
-      );
-      // The cancelling button takes focus, so Return on an unread dialog is the
-      // answer that changes nothing. An `ha-button` builds its inner <button> on
-      // its first update, and `focus()` before that throws out of this executor,
-      // which leaves the promise rejected and the confirmation unable to answer.
-      const cancel = overlay.querySelector("#modal-cancel");
-      Promise.resolve(cancel.updateComplete)
-        .then(() => cancel.focus())
-        .catch(() => {});
-    });
+    if (!this.shadowRoot) return Promise.resolve(window.confirm(`${title}\n\n${text}`));
+    // The cancelling button takes focus, so Return on an unread dialog is the
+    // answer that changes nothing.
+    const { overlay, close, answer } = this._openModal(
+      `<div class="modal" role="alertdialog" aria-modal="true"
+        aria-labelledby="modal-title" aria-describedby="modal-text">
+        <h2 id="modal-title">${esc(title)}</h2>
+        <p id="modal-text">${esc(text)}</p>
+        <div class="modal-actions">
+          <ha-button data-cancel appearance="plain">${esc(dismissText || "Cancel")}</ha-button>
+          <ha-button id="modal-confirm" class="${destructive ? "destructive" : ""}"
+            >${esc(confirmText || "Delete")}</ha-button>
+        </div>
+      </div>`,
+      "[data-cancel]"
+    );
+    overlay.querySelector("#modal-confirm").addEventListener("click", () => close(true));
+    return answer;
   }
 
   /**
-   * Ask before throwing away an unsaved role edit, and answer True if it is
-   * fine to go ahead. Every way out of the editor goes through this: picking
-   * another role, leaving the Roles tab, and creating a role.
+   * Show a dialog over the panel. `answer` settles once, with what `close` is
+   * given, or with false on Escape, the backdrop or a `data-cancel` button.
+   */
+  _openModal(html, focus) {
+    const root = this.shadowRoot;
+    const previous = root.activeElement;
+    const overlay = document.createElement("div");
+    overlay.className = "modal-backdrop";
+    overlay.innerHTML = html;
+
+    let settle;
+    const answer = new Promise((resolve) => {
+      settle = resolve;
+    });
+    const onKey = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close(false);
+      }
+    };
+    const close = (value) => {
+      if (this._modal !== overlay) return;
+      document.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      this._modal = null;
+      for (const el of root.children) el.inert = false;
+      // Put focus back where it was, unless that element has since gone.
+      if (previous && previous.isConnected) {
+        try {
+          previous.focus();
+        } catch (_) {
+          // Focus is a courtesy; the answer must still go out.
+        }
+      }
+      settle(value);
+    };
+
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay || event.target.closest("[data-cancel]")) close(false);
+    });
+    document.addEventListener("keydown", onKey, true);
+
+    // Kept on the instance so `_render` can put it back: a render replaces the
+    // whole shadow root, and the record poll can fire one while this is open.
+    this._modal = overlay;
+    this._attachModal();
+    // An `ha-button` builds its inner <button> on its first update, and `focus()`
+    // before that throws.
+    const target = overlay.querySelector(focus);
+    if (target) {
+      Promise.resolve(target.updateComplete)
+        .then(() => target.focus())
+        .catch(() => {});
+    }
+    return { overlay, close, answer };
+  }
+
+  /** Put the open dialog on top, and take what is under it out of reach. */
+  _attachModal() {
+    this.shadowRoot.appendChild(this._modal);
+    for (const el of this.shadowRoot.children) el.inert = el !== this._modal;
+  }
+
+  /**
+   * Ask before throwing away an unsaved edit, and answer True if it is fine to
+   * go ahead. Every way out goes through this: picking another role, leaving
+   * the Roles or the Users tab, and creating a role.
    */
   async _confirmDiscard() {
     if (!this._isDirty()) return true;
-    return this._confirm({
+    const leave = await this._confirm({
       title: "Unsaved changes",
-      text:
-        "This role has edits that have not been saved. Leave them behind?",
+      text: "Your changes here have not been saved. Leave them behind?",
       confirmText: "Discard",
       dismissText: "Keep editing",
       destructive: false,
     });
+    if (leave) {
+      // Dropped for real, or coming back would show them as if they were stored.
+      this._loadDraft();
+      this._dropBindings();
+    }
+    return leave;
   }
 
   async _deleteRole() {
@@ -3060,26 +4038,26 @@ class AetosoneRbacPanel extends HTMLElement {
     const ok = await this._confirm({
       title: `Delete the role "${name}"?`,
       text:
-        "Anyone who had it falls back to their AetosOne group. " +
-        "This cannot be undone.",
+        "Anyone who had it falls back to their AetosOne group, except people whose " +
+        "access has an end: they are left with no access. This cannot be undone.",
       confirmText: "Delete",
     });
     if (!ok) return;
     this._guard(async () => {
       await this._call("roles/delete", { role_id: this._selected });
       this._selected = null;
-    }, "Role deleted; anyone who had it falls back to their AetosOne group.");
+    }, "Role deleted.");
   }
 
   _saveBindings() {
     this._guard(async () => {
-      const byUser = {};
-      for (const box of this.shadowRoot.querySelectorAll("[data-user]")) {
-        (byUser[box.dataset.user] ||= []);
-        if (box.checked) byUser[box.dataset.user].push(box.getAttribute("value"));
-      }
-      for (const [userId, roleIds] of Object.entries(byUser)) {
-        await this._call("bindings/set", { user_id: userId, role_ids: roleIds });
+      for (const user of this._changedBindings()) {
+        await this._call("bindings/set", {
+          user_id: user.user_id,
+          role_ids: this._rolesOf(user),
+          // Only when it was touched. Left out, the server keeps what it has.
+          ...(this._endChanged(user) ? { ends: this._endOf(user) } : {}),
+        });
       }
     }, "Assignments saved.");
   }
