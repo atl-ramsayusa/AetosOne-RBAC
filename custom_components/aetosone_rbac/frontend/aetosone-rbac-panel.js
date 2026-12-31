@@ -172,6 +172,9 @@ const STYLES = `
        font-weight: var(--ha-font-weight-medium, 500); }
   .hint { color: var(--secondary-text-color); font-size: var(--ha-font-size-s, .85rem);
           margin: 0 0 12px; line-height: 1.45; }
+  .powered { margin-top: 24px; text-align: center; color: var(--secondary-text-color);
+             font-size: var(--ha-font-size-s, .85rem); }
+  .powered a { color: var(--primary-color); display: inline-block; padding: 8px 0; }
   .field { display: block; margin: 12px 0; }
   ha-input, ha-select, ha-selector { display: block; width: 100%; }
   .tabs { display: flex; gap: 4px; padding: 0 8px; overflow-x: auto; }
@@ -1181,14 +1184,17 @@ class AetosoneRbacPanel extends HTMLElement {
       ? `<div id="rbac-tabpanel" role="tabpanel"
           tabindex="0" aria-labelledby="tab-${this._tab}">${banners}${body}</div>`
       : `${banners}${body}`;
+    const footer = `<footer class="powered">Powered by
+      <a href="https://www.aetostechlabs.com" target="_blank"
+        rel="noopener noreferrer">www.aetostechlabs.com</a></footer>`;
     if (this._embedded) {
-      return `<div class="wrap embedded">${strip}${page}</div>`;
+      return `<div class="wrap embedded">${strip}${page}${footer}</div>`;
     }
     return `
       <ha-top-app-bar-fixed>
         <div slot="title">AetosOne RBAC</div>
         ${strip}
-        <div class="wrap">${page}</div>
+        <div class="wrap">${page}${footer}</div>
       </ha-top-app-bar-fixed>`;
   }
 

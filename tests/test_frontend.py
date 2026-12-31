@@ -9,6 +9,8 @@ reach a browser looking fine and render a blank page.
 import pathlib
 import re
 
+from custom_components.aetosone_rbac.const import POWERED_BY
+
 _INTEGRATION = (
     pathlib.Path(__file__).parent.parent / "custom_components" / "aetosone_rbac"
 )
@@ -384,3 +386,14 @@ def test_every_folded_section_says_what_it_is_for() -> None:
     table = source[source.index("const BLURBS = {") :]
     table = table[: table.index("};")]
     assert sections == set(re.findall(r"^  (\w+):", table, re.MULTILINE))
+
+
+def test_the_credit_line_matches_the_setup_dialog() -> None:
+    """The same credit is written twice, once in Python and once in the panel."""
+    name, url = re.fullmatch(r"\[(.+)\]\((.+)\)", POWERED_BY).groups()
+    source = PANEL.read_text()
+    footer = source[source.index('<footer class="powered">') :]
+    footer = footer[: footer.index("</footer>")]
+    assert f'href="{url}"' in footer
+    assert f">{name}</a>" in footer
+    assert source.count("${page}${footer}") == 2, "on its own page and under People"
