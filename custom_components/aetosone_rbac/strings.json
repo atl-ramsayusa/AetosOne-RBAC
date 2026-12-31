@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "AetosOne RBAC",
-        "description": "This answers on the port your browsers already use and forwards to AetosOne, with each user's role applied on the way through.\n\nThe defaults suit most installations.\n\n{warning}",
+        "description": "This answers on the port your browsers already use and forwards to AetosOne, with each user's role applied on the way through.\n\nThe defaults suit most installations.\n\nPowered by www.aetostechlabs.com\n\n{warning}",
         "data": {
           "proxy_port": "Proxy port",
           "bind_address": "Bind address",

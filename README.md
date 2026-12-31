@@ -2,6 +2,8 @@
 
 Roles for the people in the house. You decide what each user can see and do in AetosOne, and give them that role. Folder and domain: `aetosone_rbac`.
 
+Powered by [www.aetostechlabs.com](https://www.aetostechlabs.com)
+
 > **Alpha.** It has had no outside security audit. Try it on a test AetosOne before one your home depends on.
 
 ## What a role decides
@@ -72,6 +74,10 @@ python3.14 -m venv .venv
 The Python package `homeassistant`, API paths, manifest keys and the names other devices look for keep their technical names. The integration does not load without them.
 
 AetosOne Core gives its own actions the name `aetosone` and still accepts `homeassistant`. A rule for one name covers both; `tests/test_action_names.py` checks that.
+
+## Release
+
+Every push and pull request runs the tests, lint, a syntax check of the panel, and the Marketplace and integration manifest checks. To publish, raise `version` in `manifest.json`, merge, then run the **Release** workflow from the Actions tab on `main` and type that version. It runs every check again and only then creates the GitHub release, which the Marketplace offers as the version to install. It needs no extra secrets.
 
 ## Origin and licence
 
