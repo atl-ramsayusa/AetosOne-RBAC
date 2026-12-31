@@ -6,6 +6,8 @@ Powered by [www.aetostechlabs.com](https://www.aetostechlabs.com)
 
 > **Alpha.** It has had no outside security audit. Try it on a test AetosOne before one your home depends on.
 
+**[Help with screenshots](docs/help/README.md)**: roles, guests, the access map, denials and settings, step by step.
+
 ## What a role decides
 
 | | |
