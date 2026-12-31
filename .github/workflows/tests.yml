@@ -42,6 +42,3 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          # Topics are a setting of the repository, not something a commit can
-          # fix. Remove this once they are set: the default list requires them.
-          ignore: topics
