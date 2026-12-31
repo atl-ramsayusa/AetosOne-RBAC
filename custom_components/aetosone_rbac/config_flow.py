@@ -1,4 +1,4 @@
-"""Config flow for AetosOne RBAC."""
+"""Config flow for Aetos One RBAC."""
 
 from typing import Any
 
@@ -151,7 +151,7 @@ class RbacConfigFlow(ConfigFlow, domain=DOMAIN):
         if not await http_config.async_can_manage(self.hass):
             return self.async_abort(reason="cannot_manage")
         return self.async_create_entry(
-            title="AetosOne RBAC",
+            title="Aetos One RBAC",
             data={
                 CONF_PROXY_PORT: DEFAULT_PROXY_PORT,
                 CONF_BIND_ADDRESS: DEFAULT_BIND_ADDRESS,
@@ -216,7 +216,7 @@ class RbacConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             return self.async_create_entry(
-                title="AetosOne RBAC",
+                title="Aetos One RBAC",
                 data={**self._data, CONF_MANAGE_HTTP: user_input[CONF_MANAGE_HTTP]},
             )
 
@@ -224,7 +224,7 @@ class RbacConfigFlow(ConfigFlow, domain=DOMAIN):
             # Nothing to offer, so do not offer it. The manual route is in the
             # README and the setup log says the same thing.
             return self.async_create_entry(
-                title="AetosOne RBAC",
+                title="Aetos One RBAC",
                 data={**self._data, CONF_MANAGE_HTTP: False},
             )
 

@@ -713,3 +713,17 @@ async def test_a_proxy_that_does_not_answer_leaves_the_move_to_revert(
     assert not promote.called, "an unanswerable proxy must not confirm anything"
 
     await async_unload_entry(hass, entry)
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [("AetosOne RBAC", "Aetos One RBAC"), ("Family roles", "Family roles")],
+)
+async def test_an_entry_takes_the_new_name_unless_it_was_renamed(
+    hass: HomeAssistant, entry: MockConfigEntry, stored: str, shown: str
+) -> None:
+    """The title is stored with the entry, so a new name has to reach it."""
+    await async_unload_entry(hass, entry)
+    hass.config_entries.async_update_entry(entry, title=stored)
+    await async_setup_entry(hass, entry)
+    assert entry.title == shown

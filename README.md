@@ -1,4 +1,4 @@
-# AetosOne RBAC
+# Aetos One RBAC
 
 Roles for the people in the house. You decide what each user can see and do in AetosOne, and give them that role. Folder and domain: `aetosone_rbac`.
 
@@ -23,7 +23,7 @@ Hidden devices are never sent to that user's browser. Four roles are built in: A
 
 ## How it works
 
-AetosOne RBAC answers on the port everyone uses now (8123) and passes on only what a role allows. AetosOne itself moves to `127.0.0.1:8124`, where the network can't reach it. [docs/DESIGN.md](docs/DESIGN.md) has the details.
+Aetos One RBAC answers on the port everyone uses now (8123) and passes on only what a role allows. AetosOne itself moves to `127.0.0.1:8124`, where the network can't reach it. [docs/DESIGN.md](docs/DESIGN.md) has the details.
 
 ## Requirements
 
@@ -32,7 +32,7 @@ AetosOne RBAC answers on the port everyone uses now (8123) and passes on only wh
 
 ## Use
 
-AetosOne Core includes AetosOne RBAC, so there is nothing to install.
+AetosOne Core includes Aetos One RBAC, so there is nothing to install.
 
 1. Open **Settings > People** and choose the **RBAC** tab.
 2. Press **Turn on roles**. AetosOne moves and restarts once, and comes back on the same address.
@@ -52,10 +52,10 @@ Only administrators can open the tab or turn roles on and off.
 ## Install on a Core without the tab
 
 1. Make a backup.
-2. In the **Marketplace**, open the menu, choose **Custom repositories**, add `https://github.com/atl-ramsayusa/AetosOne-RBAC` with the type **Integration**, download **AetosOne RBAC** and restart. Without the Marketplace, copy `custom_components/aetosone_rbac` to `config/custom_components/` and restart.
-3. Go to **Settings > Devices & services > Add integration** and pick **AetosOne RBAC**.
+2. In the **Marketplace**, open the menu, choose **Custom repositories**, add `https://github.com/atl-ramsayusa/AetosOne-RBAC` with the type **Integration**, download **Aetos One RBAC** and restart. Without the Marketplace, copy `custom_components/aetosone_rbac` to `config/custom_components/` and restart.
+3. Go to **Settings > Devices & services > Add integration** and pick **Aetos One RBAC**.
 4. Accept the offer to move AetosOne. It restarts once and comes back on the same address.
-5. Open **AetosOne RBAC** in the sidebar, clone a role, and assign it under **Users**.
+5. Open **Aetos One RBAC** in the sidebar, clone a role, and assign it under **Users**.
 
 After an update to a Core that includes it, the built-in copy takes over with the same roles and settings, and the page moves to **Settings > People**. The copy in `config/custom_components/` is no longer loaded.
 
